@@ -9,7 +9,7 @@ namespace Dispatch.Cli;
 /// <summary>Runs the capture proxy from the terminal and writes what it records to a HAR or Dispatch collection.</summary>
 public static class CaptureCommand
 {
-    private static readonly HashSet<string> Flags = ["public", "no-decrypt", "no-color"];
+    private static readonly HashSet<string> Flags = ["public", "no-decrypt", "insecure", "no-color"];
 
     public static async Task<int> ExecuteAsync(string[] rawArgs, CancellationToken cancellationToken)
     {
@@ -39,6 +39,7 @@ public static class CaptureCommand
             Public = args.Flag("public"),
             HostFilter = args.Option("host") ?? "",
             DecryptHttps = !args.Flag("no-decrypt"),
+            AllowInsecure = args.Flag("insecure"),
             Network = network
         });
 

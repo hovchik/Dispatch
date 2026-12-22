@@ -322,7 +322,7 @@ public sealed class CliTests
     private static async Task<(int Exit, string Output)> Cli(params string[] args)
     {
         var dll = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Dispatch.Cli", "bin", "Debug", "net10.0", "dispatch.dll");
-        var info = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        var info = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8 };
         info.ArgumentList.Add(Path.GetFullPath(dll));
         foreach (var a in args)
             info.ArgumentList.Add(a);
@@ -387,7 +387,48 @@ public sealed class CliTests
 
 public sealed class SecretKeyStorageTests
 {
+    /// <summary>Windows keeps the key in a DPAPI-protected file of its own and never uses the plain key file.</summary>
+    private sealed class NonWindowsFactAttribute : FactAttribute
+    {
+        public NonWindowsFactAttribute() => Skip = OperatingSystem.IsWindows() ? "Windows never uses the plain key file." : null;
+    }
+
     [Fact]
+    public void A_locked_credential_store_never_leads_to_a_second_key()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"dispatch-key-{Guid.NewGuid():N}");
+        try
+        {
+            byte[]? stored = null;
+            var first = SecretProtector.StoreKey(dir, () => stored, key => stored = key);
+            Assert.Equal(first, SecretProtector.StoreKey(dir, () => stored, _ => throw new InvalidOperationException()));
+
+            Assert.Throws<System.Security.Cryptography.CryptographicException>(() => SecretProtector.StoreKey(dir, () => null, key => key));
+            Assert.False(File.Exists(Path.Combine(dir, SecretProtector.FileKeyName)));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Without_a_credential_store_the_key_file_is_used()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"dispatch-key-{Guid.NewGuid():N}");
+        try
+        {
+            var key = SecretProtector.StoreKey(dir, () => null, _ => null);
+            Assert.Equal(Convert.ToBase64String(key), File.ReadAllText(Path.Combine(dir, SecretProtector.FileKeyName)));
+            Assert.Equal(key, SecretProtector.StoreKey(dir, () => null, _ => null));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [NonWindowsFact]
     public void An_existing_file_key_keeps_being_used()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"dispatch-key-{Guid.NewGuid():N}");

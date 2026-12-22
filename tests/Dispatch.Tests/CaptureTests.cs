@@ -141,7 +141,7 @@ public class CaptureProxyTests
         await using var proxy = new CaptureProxy(ca);
         CapturedExchange? captured = null;
         proxy.Captured += e => captured = e;
-        await proxy.StartAsync(new CaptureProxyOptions { Port = 0, DecryptHttps = true });
+        await proxy.StartAsync(new CaptureProxyOptions { Port = 0, DecryptHttps = true, AllowInsecure = true });
 
         // Talk HTTPS to the origin *through* the proxy. The origin is HTTP, so rewrite scheme:
         // instead, tunnel to a TLS origin. Use the origin's URL but force https CONNECT by targeting a TLS test server.
@@ -158,6 +158,26 @@ public class CaptureProxyTests
         Assert.True(captured!.Secure);
         Assert.EndsWith("/secret", captured.Url);
         Assert.Contains("abc123", captured.ResponseBody);
+    }
+
+    [Fact]
+    public async Task An_invalid_server_certificate_is_refused_unless_allowed()
+    {
+        await using var tls = await TlsTestServer.StartAsync(); // self-signed
+        using var ca = new CertificateAuthority();
+        await using var proxy = new CaptureProxy(ca);
+        await proxy.StartAsync(new CaptureProxyOptions { Port = 0, AllowInsecure = true });
+        using (var allowed = ProxyClient(proxy.Port, ca))
+            Assert.Equal(HttpStatusCode.OK, (await allowed.GetAsync($"https://localhost:{tls.Port}/secret")).StatusCode);
+        await proxy.StopAsync();
+
+        // Started again without it, the connection opened before is not reused.
+        await proxy.StartAsync(new CaptureProxyOptions { Port = 0 });
+        using var client = ProxyClient(proxy.Port, ca);
+        var response = await client.GetAsync($"https://localhost:{tls.Port}/secret");
+
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.Contains("certificate", await response.Content.ReadAsStringAsync());
     }
 
     [Fact]

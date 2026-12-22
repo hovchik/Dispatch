@@ -170,6 +170,7 @@ public sealed partial class ClientFuzzViewModel : ObservableObject, ITool
     [ObservableProperty] private decimal _baseline = 2;
     [ObservableProperty] private decimal _maxPerEndpoint = 25;
     [ObservableProperty] private bool _decryptHttps = true;
+    [ObservableProperty] private bool _allowInsecure;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(StopCommand), nameof(ExportCommand))]
@@ -211,7 +212,7 @@ public sealed partial class ClientFuzzViewModel : ObservableObject, ITool
             _proxy = _proxyFactory();
             await _proxy.StartAsync(new CaptureProxyOptions
             {
-                Port = (int)Port, HostFilter = HostFilter.Trim(), DecryptHttps = DecryptHttps, Interceptor = _fuzzer
+                Port = (int)Port, HostFilter = HostFilter.Trim(), DecryptHttps = DecryptHttps, AllowInsecure = AllowInsecure, Interceptor = _fuzzer
             });
         }
         catch (Exception ex)

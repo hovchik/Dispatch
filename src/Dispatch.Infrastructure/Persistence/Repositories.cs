@@ -10,31 +10,38 @@ namespace Dispatch.Infrastructure.Persistence;
 /// <summary>Encrypts / decrypts the values of variables marked secret, when a protector is configured.</summary>
 internal static class SecretVariables
 {
-    public static List<KeyValueItem> Protect(IEnumerable<KeyValueItem> variables, ISecretProtector? protector) =>
+    /// <param name="stored">The variables now in the database: a secret we could not decrypt was loaded as empty and must not be overwritten by that.</param>
+    public static List<KeyValueItem> Protect(IEnumerable<KeyValueItem> variables, ISecretProtector? protector, List<KeyValueItem>? stored = null) =>
         variables.Select(v =>
         {
             var copy = v.Clone();
+            // shortcut: matched by name, so renaming a secret that cannot be decrypted still loses it; give variables ids if that matters.
             if (protector is not null && v.IsSecret)
-                copy.Value = protector.Protect(v.Value);
+                copy.Value = v.Value.Length > 0
+                    ? protector.Protect(v.Value)
+                    : stored?.FirstOrDefault(s => s.IsSecret && s.Key == v.Key && Unprotect(s.Value, protector) is null)?.Value ?? "";
             return copy;
         }).ToList();
+
+    /// <summary>Null when the value was encrypted with a key we don't have (e.g. copied from another machine, or a locked keychain).</summary>
+    public static string? Unprotect(string value, ISecretProtector protector)
+    {
+        try
+        {
+            return protector.Unprotect(value);
+        }
+        catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or FormatException)
+        {
+            return null;
+        }
+    }
 
     public static void Unprotect(List<KeyValueItem> variables, ISecretProtector? protector)
     {
         if (protector is null)
             return;
         foreach (var v in variables.Where(v => v.IsSecret))
-        {
-            try
-            {
-                v.Value = protector.Unprotect(v.Value);
-            }
-            catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or FormatException)
-            {
-                // Encrypted with a key we no longer have (e.g. copied from another machine): the user must re-enter it.
-                v.Value = "";
-            }
-        }
+            v.Value = Unprotect(v.Value, protector) ?? "";
     }
 }
 
@@ -89,7 +96,7 @@ public sealed class CollectionRepository(IDbContextFactory<DispatchDbContext> fa
                        ?? throw new InvalidOperationException("Collection not found.");
         existing.Name = collection.Name;
         existing.Description = collection.Description;
-        existing.Variables = SecretVariables.Protect(collection.Variables, secrets);
+        existing.Variables = SecretVariables.Protect(collection.Variables, secrets, existing.Variables);
         existing.SpecLocation = collection.SpecLocation;
         await db.SaveChangesAsync(ct);
     }
@@ -147,14 +154,15 @@ public sealed class EnvironmentRepository(IDbContextFactory<DispatchDbContext> f
     public async Task SaveAsync(ApiEnvironment environment, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
+        var existing = await db.Environments.AsNoTracking().FirstOrDefaultAsync(e => e.Id == environment.Id, ct);
         // Store an encrypted copy; the caller keeps working with plain values.
         var stored = new ApiEnvironment
         {
             Id = environment.Id,
             Name = environment.Name,
-            Variables = SecretVariables.Protect(environment.Variables, secrets)
+            Variables = SecretVariables.Protect(environment.Variables, secrets, existing?.Variables)
         };
-        if (await db.Environments.AnyAsync(e => e.Id == environment.Id, ct))
+        if (existing is not null)
             db.Environments.Update(stored);
         else
             db.Environments.Add(stored);
@@ -172,6 +180,22 @@ public sealed class HistoryRepository(IDbContextFactory<DispatchDbContext> facto
 {
     /// <summary>Oldest entries beyond this count are pruned on insert.</summary>
     public const int MaxEntries = 500;
+
+    public async Task<IReadOnlyList<HistorySummary>> GetSummariesAsync(int take, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.History.AsNoTracking()
+            .OrderByDescending(h => h.Timestamp)
+            .Take(take)
+            .Select(h => new HistorySummary(h.Id, h.Timestamp, h.Kind, h.Method, h.Url, h.StatusCode, h.ElapsedMs, h.Request, h.Response != null))
+            .ToListAsync(ct);
+    }
+
+    public async Task<HistoryEntry?> GetAsync(Guid entryId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.History.AsNoTracking().FirstOrDefaultAsync(h => h.Id == entryId, ct);
+    }
 
     public async Task<IReadOnlyList<HistoryEntry>> GetRecentAsync(int take, CancellationToken ct = default)
     {
@@ -245,18 +269,22 @@ public sealed class MonitorRepository(IDbContextFactory<DispatchDbContext> facto
         if (secrets is not null)
             foreach (var m in monitors)
                 foreach (var alert in m.Alerts)
-                    alert.SmtpPassword = Unprotect(alert.SmtpPassword);
+                    alert.SmtpPassword = SecretVariables.Unprotect(alert.SmtpPassword, secrets) ?? "";
         return monitors;
     }
 
     public async Task SaveAsync(MonitorDefinition monitor, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
+        var existing = await db.Monitors.AsNoTracking().FirstOrDefaultAsync(m => m.Id == monitor.Id, ct);
         var stored = monitor.Clone();
         if (secrets is not null)
-            foreach (var alert in stored.Alerts.Where(a => a.SmtpPassword.Length > 0))
-                alert.SmtpPassword = secrets.Protect(alert.SmtpPassword);
-        if (await db.Monitors.AnyAsync(m => m.Id == monitor.Id, ct))
+            foreach (var alert in stored.Alerts)
+                alert.SmtpPassword = alert.SmtpPassword.Length > 0
+                    ? secrets.Protect(alert.SmtpPassword)
+                    : existing?.Alerts.FirstOrDefault(a => a.SmtpHost == alert.SmtpHost && a.SmtpUser == alert.SmtpUser
+                                                           && SecretVariables.Unprotect(a.SmtpPassword, secrets) is null)?.SmtpPassword ?? "";
+        if (existing is not null)
             db.Monitors.Update(stored);
         else
             db.Monitors.Add(stored);
@@ -285,14 +313,6 @@ public sealed class MonitorRepository(IDbContextFactory<DispatchDbContext> facto
         await using var db = await factory.CreateDbContextAsync(ct);
         return await db.MonitorRuns.AsNoTracking().Where(r => r.MonitorId == monitorId)
             .OrderByDescending(r => r.StartedAt).Take(take).ToListAsync(ct);
-    }
-
-    private string Unprotect(string value)
-    {
-        if (secrets is null || value.Length == 0)
-            return value;
-        try { return secrets.Unprotect(value); }
-        catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or FormatException) { return ""; }
     }
 }
 

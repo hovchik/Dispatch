@@ -58,16 +58,24 @@ public sealed class CronSchedule
         return (domRestricted && dowRestricted) ? dom || dow : dom && dow;
     }
 
-    /// <summary>The next minute at or after <paramref name="after"/> (exclusive) that matches, within a year.</summary>
-    public DateTimeOffset? Next(DateTimeOffset after)
+    /// <summary>
+    /// The next minute after <paramref name="after"/> that matches the wall clock of <paramref name="zone"/> (this computer's by
+    /// default), within a year. When the clocks change, a schedule with fixed hours still runs once: a time that is skipped
+    /// runs an hour later, a time that happens twice runs the first time.
+    /// </summary>
+    public DateTimeOffset? Next(DateTimeOffset after, TimeZoneInfo? zone = null)
     {
-        var t = new DateTimeOffset(after.Year, after.Month, after.Day, after.Hour, after.Minute, 0, after.Offset).AddMinutes(1);
+        zone ??= TimeZoneInfo.Local;
+        var fixedHours = Array.IndexOf(_hours, false) >= 0;
+        var t = after.AddTicks(-(after.Ticks % TimeSpan.TicksPerMinute)).AddMinutes(1);
         var limit = after.AddYears(1);
-        while (t < limit)
+        for (; t < limit; t = t.AddMinutes(1))
         {
-            if (Matches(t))
-                return t;
-            t = t.AddMinutes(1);
+            var local = TimeZoneInfo.ConvertTime(t, zone);
+            var before = zone.GetUtcOffset(t.AddHours(-1)); // differs only in the first hour after a clock change
+            var matches = Matches(local) && !(fixedHours && local.Offset < before);
+            if (matches || (fixedHours && local.Offset > before && Matches(t.ToOffset(before))))
+                return local;
         }
         return null;
     }

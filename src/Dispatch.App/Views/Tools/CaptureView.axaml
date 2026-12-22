@@ -136,6 +136,10 @@
                 <CheckBox IsChecked="{Binding DecryptHttps}" Content="Decrypt HTTPS traffic" />
                 <TextBlock Classes="hint" Text="Dispatch signs a certificate per host with its local CA. Off: HTTPS is passed through and not recorded." />
               </StackPanel>
+              <StackPanel IsEnabled="{Binding !IsRunning}">
+                <CheckBox IsChecked="{Binding AllowInsecure}" Content="Accept invalid server certificates" />
+                <TextBlock Classes="hint" Text="Only for test servers: the client is not told that the server could not be verified." />
+              </StackPanel>
               <Button Command="{Binding ExportCaCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                   <PathIcon Data="{StaticResource IconKey}" Width="12" Height="12" />

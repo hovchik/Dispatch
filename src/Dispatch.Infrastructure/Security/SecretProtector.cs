@@ -65,27 +65,44 @@ public sealed class SecretProtector : ISecretProtector
             return FileKey(dataDirectory);
 
         if (OperatingSystem.IsMacOS())
-        {
-            if (CommandKey("security", ["find-generic-password", "-a", AccountName, "-s", ServiceName, "-w"]) is { } existing)
-                return existing;
-            var key = RandomNumberGenerator.GetBytes(32);
-            // Without -U: if the item exists but could not be read (locked keychain), it must not be overwritten.
-            if (Capture("security", ["add-generic-password", "-a", AccountName, "-s", ServiceName, "-w", Convert.ToBase64String(key)], null) is not null)
-                return key;
-        }
+            return StoreKey(dataDirectory,
+                () => CommandKey("security", ["find-generic-password", "-a", AccountName, "-s", ServiceName, "-w"]),
+                // Without -U: if the item exists but could not be read (locked keychain), it must not be overwritten.
+                key => Capture("security", ["add-generic-password", "-a", AccountName, "-s", ServiceName, "-w", Convert.ToBase64String(key)], null) is not null ? key : null);
 
         if (OperatingSystem.IsLinux())
         {
-            if (CommandKey("secret-tool", ["lookup", "service", ServiceName, "account", AccountName]) is { } existing)
-                return existing;
-            var key = RandomNumberGenerator.GetBytes(32);
-            if (Capture("secret-tool", ["store", "--label=Dispatch variables key", "service", ServiceName, "account", AccountName],
-                    Convert.ToBase64String(key)) is not null
-                && CommandKey("secret-tool", ["lookup", "service", ServiceName, "account", AccountName]) is { } stored)
-                return stored;
+            byte[]? Lookup() => CommandKey("secret-tool", ["lookup", "service", ServiceName, "account", AccountName]);
+            return StoreKey(dataDirectory, Lookup,
+                key => Capture("secret-tool", ["store", "--label=Dispatch variables key", "service", ServiceName, "account", AccountName],
+                    Convert.ToBase64String(key)) is not null ? Lookup() : null);
         }
 
         return FileKey(dataDirectory);
+    }
+
+    internal const string StoreMarkerName = "secrets.key.in-credential-store";
+
+    /// <summary>
+    /// The key from the credential store, created on first use. A marker file remembers that it is there: when the store is
+    /// locked or slow on a later start, creating another key would make every existing secret unreadable for good.
+    /// </summary>
+    internal static byte[] StoreKey(string dataDirectory, Func<byte[]?> lookup, Func<byte[], byte[]?> create)
+    {
+        var marker = Path.Combine(dataDirectory, StoreMarkerName);
+        var key = lookup();
+        if (key is null && File.Exists(marker))
+            throw new CryptographicException("The key for secret variables could not be read from the system credential store. Unlock it and restart Dispatch. " +
+                                             $"If the key is gone, delete {marker} to start with a new one (saved secrets must then be entered again).");
+        key ??= create(RandomNumberGenerator.GetBytes(32));
+        if (key is null)
+            return FileKey(dataDirectory);
+        if (!File.Exists(marker))
+        {
+            Directory.CreateDirectory(dataDirectory);
+            File.WriteAllText(marker, "");
+        }
+        return key;
     }
 
     private static byte[] WindowsKey(string dataDirectory)

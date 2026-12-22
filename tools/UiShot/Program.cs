@@ -22,6 +22,12 @@ Directory.CreateDirectory(data);
 Environment.SetEnvironmentVariable("XDG_DATA_HOME", data);
 Environment.SetEnvironmentVariable("LOCALAPPDATA", data);
 Environment.SetEnvironmentVariable("HOME", data);
+// Windows takes the folder from the user's profile, not from the environment: stop before opening the real database.
+if (!Dispatch.Infrastructure.DispatchPaths.DataDirectory.StartsWith(data, StringComparison.OrdinalIgnoreCase))
+{
+    Console.Error.WriteLine($"UiShot would use the real data in {Dispatch.Infrastructure.DispatchPaths.DataDirectory}. Run it on Linux or macOS.");
+    return 1;
+}
 
 // A tiny local API so the response pane has something real to show.
 var listener = new HttpListener();
@@ -214,3 +220,4 @@ ProbeShot("17-caching", Dispatch.Application.Probes.ProbeKind.Caching, "http://1
 
 listener.Stop();
 Console.WriteLine("done");
+return 0;

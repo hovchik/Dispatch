@@ -6,7 +6,7 @@ namespace Dispatch.Cli;
 /// <summary><c>dispatch fuzz-client</c>: a proxy that varies responses to find how an app (the client) breaks.</summary>
 public static class FuzzClientCommand
 {
-    private static readonly HashSet<string> Flags = ["public", "no-decrypt", "no-color", "fail-on-break"];
+    private static readonly HashSet<string> Flags = ["public", "no-decrypt", "insecure", "no-color", "fail-on-break"];
 
     public static async Task<int> ExecuteAsync(string[] rawArgs, CancellationToken cancellationToken)
     {
@@ -48,6 +48,7 @@ public static class FuzzClientCommand
             Public = args.Flag("public"),
             HostFilter = options.HostFilter,
             DecryptHttps = !args.Flag("no-decrypt"),
+            AllowInsecure = args.Flag("insecure"),
             Interceptor = fuzzer,
             Network = network
         });

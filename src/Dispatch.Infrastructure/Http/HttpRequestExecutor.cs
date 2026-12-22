@@ -69,7 +69,10 @@ public sealed class HttpRequestExecutor(IHttpClientSource clients) : IRequestExe
                 IsBodyTruncated = truncated,
                 Headers = response.Headers
                     .Concat(response.Content.Headers)
-                    .Select(h => new ResponseHeader(h.Key, string.Join(", ", h.Value)))
+                    // Each Set-Cookie is one cookie; joined, one bad cookie would make the jar reject them all.
+                    .SelectMany(h => h.Key.Equals("Set-Cookie", StringComparison.OrdinalIgnoreCase)
+                        ? h.Value.Select(v => new ResponseHeader(h.Key, v))
+                        : [new ResponseHeader(h.Key, string.Join(", ", h.Value))])
                     .ToList(),
                 Trailers = response.TrailingHeaders.Select(h => new ResponseHeader(h.Key, string.Join(", ", h.Value))).ToList(),
                 Timings = BuildTimings(timings, startTimestamp, headersAt, stopwatch.Elapsed),

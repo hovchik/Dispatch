@@ -23,7 +23,7 @@ public sealed partial class HistoryViewModel(IHistoryRepository repository) : Ob
 
     public async Task LoadAsync()
     {
-        var entries = await repository.GetRecentAsync(PageSize);
+        var entries = await repository.GetSummariesAsync(PageSize);
         Items.Clear();
         foreach (var e in entries)
             Items.Add(new HistoryItemViewModel(this, e));
@@ -68,7 +68,7 @@ public sealed partial class HistoryViewModel(IHistoryRepository repository) : Ob
         IsEmpty = Items.Count == 0;
     });
 
-    internal void Compare(HistoryItemViewModel item)
+    internal Task CompareAsync(HistoryItemViewModel item) => Guard(async () =>
     {
         if (CompareBase is null || CompareBase == item)
         {
@@ -77,8 +77,10 @@ public sealed partial class HistoryViewModel(IHistoryRepository repository) : Ob
         }
         var first = CompareBase;
         CompareBase = null;
-        CompareRequested?.Invoke(first.Model, item.Model);
-    }
+        if (await repository.GetAsync(first.Model.Id) is not { } left || await repository.GetAsync(item.Model.Id) is not { } right)
+            throw new InvalidOperationException("That history entry no longer exists.");
+        CompareRequested?.Invoke(left, right);
+    });
 
     private async Task Guard(Func<Task> action)
     {
@@ -97,11 +99,11 @@ public sealed partial class HistoryViewModel(IHistoryRepository repository) : Ob
     internal void Open(HistoryItemViewModel item) => OpenRequested?.Invoke(item.Model.Request.Clone(newIdentity: true));
 }
 
-public sealed partial class HistoryItemViewModel(HistoryViewModel owner, HistoryEntry model) : ObservableObject
+public sealed partial class HistoryItemViewModel(HistoryViewModel owner, HistorySummary model) : ObservableObject
 {
     [ObservableProperty] private bool _isVisible = true;
 
-    public HistoryEntry Model { get; } = model;
+    public HistorySummary Model { get; } = model;
     public HttpVerb Method => Model.Method;
     public object Badge => Model.Kind == RequestKind.Http ? Model.Method : Model.Kind;
     public string Url => Model.Url;
@@ -111,7 +113,7 @@ public sealed partial class HistoryItemViewModel(HistoryViewModel owner, History
     public string StatusText => Model.StatusCode?.ToString() ?? "ERR";
     public string WhenText => Format.Ago(Model.Timestamp);
     public string ElapsedText => Format.Duration(TimeSpan.FromMilliseconds(Model.ElapsedMs));
-    public bool CanCompare => Model.Response is not null;
+    public bool CanCompare => Model.HasResponse;
     public bool IsCompareBase => owner.CompareBase == this;
     public string CompareHeader => owner.CompareBase is null || IsCompareBase ? "Compare with…" : "Compare with selected";
 
@@ -128,5 +130,5 @@ public sealed partial class HistoryItemViewModel(HistoryViewModel owner, History
     private Task DeleteAsync() => owner.DeleteAsync(this);
 
     [RelayCommand]
-    private void Compare() => owner.Compare(this);
+    private Task CompareAsync() => owner.CompareAsync(this);
 }

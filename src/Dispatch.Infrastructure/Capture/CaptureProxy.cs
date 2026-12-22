@@ -20,6 +20,9 @@ public sealed class CaptureProxyOptions
     public bool DecryptHttps { get; init; } = true;
     public int MaxBodyBytes { get; init; } = 1024 * 1024;
 
+    /// <summary>Accept servers with an invalid certificate (self-signed test servers). The client cannot tell: it only sees the proxy's certificate.</summary>
+    public bool AllowInsecure { get; init; }
+
     /// <summary>Sees every request and may replace responses before they reach the client (client fuzzing).</summary>
     public Dispatch.Application.ClientFuzz.IResponseInterceptor? Interceptor { get; init; }
 
@@ -41,13 +44,7 @@ public sealed class CaptureProxy(CertificateAuthority authority) : IAsyncDisposa
     private CancellationTokenSource? _cts;
     private CaptureProxyOptions _options = new();
     private NetworkShaper? _shaper;
-    private readonly HttpClient _client = new(new HttpClientHandler
-    {
-        AllowAutoRedirect = false,
-        AutomaticDecompression = DecompressionMethods.All,
-        UseProxy = false,
-        ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
-    });
+    private HttpClient? _client; // One per run: a pooled connection must not outlive the certificate setting it was opened with.
 
     public event Action<CapturedExchange>? Captured;
     public bool IsRunning => _listener is not null;
@@ -73,6 +70,13 @@ public sealed class CaptureProxy(CertificateAuthority authority) : IAsyncDisposa
             throw;
         }
         _options = options;
+        _client = new HttpClient(new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            AutomaticDecompression = DecompressionMethods.All,
+            UseProxy = false,
+            ServerCertificateCustomValidationCallback = options.AllowInsecure ? HttpClientHandler.DangerousAcceptAnyServerCertificateValidator : null
+        });
         _shaper = options.Network is { IsNone: false } profile ? new NetworkShaper(profile) : null;
         _listener = listener;
         Port = ((IPEndPoint)listener.LocalEndpoint).Port;
@@ -90,6 +94,7 @@ public sealed class CaptureProxy(CertificateAuthority authority) : IAsyncDisposa
         _listener = null;
         _cts.Dispose();
         _cts = null;
+        _client?.Dispose();
     }
 
     public ValueTask DisposeAsync() => new(StopAsync());
@@ -291,7 +296,7 @@ public sealed class CaptureProxy(CertificateAuthority authority) : IAsyncDisposa
                     request.Content?.Headers.TryAddWithoutValidation(h.Key, h.Value);
             }
 
-            using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
+            using var response = await _client!.SendAsync(request, HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
             var responseBody = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
             var result = new ProxyResponse((int)response.StatusCode, response.ReasonPhrase ?? "",
                 CollectHeaders(response), responseBody);
@@ -331,7 +336,7 @@ public sealed class CaptureProxy(CertificateAuthority authority) : IAsyncDisposa
                 exchange.ElapsedMs = stopwatch.Elapsed.TotalMilliseconds;
                 Publish(exchange);
             }
-            var message = Encoding.UTF8.GetBytes($"Capture proxy could not reach the upstream server: {ex.Message}");
+            var message = Encoding.UTF8.GetBytes($"Capture proxy could not reach the upstream server: {ex.Message} {ex.InnerException?.Message}");
             return new ProxyResponse(502, "Bad Gateway",
                 [new ProxyHeader("Content-Type", "text/plain"), new ProxyHeader("Content-Length", message.Length.ToString())], message);
         }
