@@ -62,9 +62,11 @@ public sealed class AssertionEvaluator(IContractValidator? contractValidator = n
                 }
             }
 
-            var values = ResponseValues.Read(response, assertion.Source, resolve(assertion.Path));
+            var path = resolve(assertion.Path);
+            var values = ResponseValues.Read(response, assertion.Source, path);
             var expected = resolve(assertion.Expected);
-            var (passed, message) = Check(values, assertion.Operator, expected);
+            var (passed, message) = Check(values, assertion.Operator, expected,
+                assertion.Operator == AssertionOperator.IsType ? ResponseValues.JsonType(response, assertion.Source, path) : null);
             var actual = values.Count switch
             {
                 0 => "(not found)",
@@ -91,7 +93,8 @@ public sealed class AssertionEvaluator(IContractValidator? contractValidator = n
         throw new FormatException("Schema must be inline JSON or a path to a .json file.");
     }
 
-    internal static (bool Passed, string? Message) Check(IReadOnlyList<string> values, AssertionOperator op, string expected)
+    /// <param name="jsonType">The first value's JSON type, when it came from JSON; otherwise the type is guessed from the text.</param>
+    internal static (bool Passed, string? Message) Check(IReadOnlyList<string> values, AssertionOperator op, string expected, string? jsonType = null)
     {
         var first = values.Count > 0 ? values[0] : null;
         switch (op)
@@ -138,7 +141,7 @@ public sealed class AssertionEvaluator(IContractValidator? contractValidator = n
                     _ => actual <= target
                 }, null);
             case AssertionOperator.IsType:
-                var type = TypeOf(first);
+                var type = jsonType ?? TypeOf(first);
                 return (string.Equals(type, expected.Trim(), StringComparison.OrdinalIgnoreCase)
                         || (expected.Trim() == "integer" && type == "number" && !first.Contains('.')), $"Type is {type}");
             case AssertionOperator.LengthEquals:
@@ -157,13 +160,27 @@ public sealed class AssertionEvaluator(IContractValidator? contractValidator = n
     {
         if (string.Equals(actual, expected, StringComparison.Ordinal))
             return true;
-        if (TryNumber(actual, out var a) && TryNumber(expected, out var b))
-            return Math.Abs(a - b) < 1e-9;
+        if (TryNumber(actual, out _) && TryNumber(expected, out _))
+            return NumbersEqual(actual, expected);
         // Structural JSON comparison, so {"a":1,"b":2} equals { "b": 2, "a": 1 }.
         var at = actual.TrimStart();
         if ((at.StartsWith('{') || at.StartsWith('[')) && TryParse(actual, out var x) && TryParse(expected, out var y))
             return JsonNode.DeepEquals(Normalize(x), Normalize(y));
         return false;
+    }
+
+    /// <summary>
+    /// Whole numbers must match exactly (a double cannot tell long ids apart). Fractions may differ by floating-point noise,
+    /// so 0.30000000000000004 equals 0.3.
+    /// </summary>
+    internal static bool NumbersEqual(string x, string y)
+    {
+        if (decimal.TryParse(x, NumberStyles.Float, CultureInfo.InvariantCulture, out var dx)
+            && decimal.TryParse(y, NumberStyles.Float, CultureInfo.InvariantCulture, out var dy)
+            && decimal.IsInteger(dx) && decimal.IsInteger(dy))
+            return dx == dy;
+        return TryNumber(x, out var a) && TryNumber(y, out var b)
+               && (a.Equals(b) || Math.Abs(a - b) <= 1e-14 * Math.Max(Math.Abs(a), Math.Abs(b)));
     }
 
     private static JsonNode? Normalize(JsonNode? node) => node switch

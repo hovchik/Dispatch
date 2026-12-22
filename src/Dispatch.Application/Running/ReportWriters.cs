@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Xml;
 using System.Xml.Linq;
 
 namespace Dispatch.Application.Running;
@@ -15,14 +16,14 @@ public static class ReportWriters
         static string Seconds(TimeSpan t) => t.TotalSeconds.ToString("0.000", CultureInfo.InvariantCulture);
 
         var suites = new XElement("testsuites",
-            new XAttribute("name", report.Name),
+            new XAttribute("name", Xml(report.Name)),
             new XAttribute("tests", report.Results.Sum(r => Math.Max(1, r.Response.TestResults.Count))),
             new XAttribute("failures", report.Results.Sum(FailureCount)),
             new XAttribute("time", Seconds(report.Duration)));
 
         foreach (var result in report.Results)
         {
-            var name = report.Iterations > 1 ? $"{result.Name} [iteration {result.Iteration + 1}]" : result.Name;
+            var name = Xml(report.Iterations > 1 ? $"{result.Name} [iteration {result.Iteration + 1}]" : result.Name);
             var response = result.Response;
             var suite = new XElement("testsuite",
                 new XAttribute("name", name),
@@ -37,24 +38,28 @@ public static class ReportWriters
                 var testCase = new XElement("testcase", new XAttribute("name", "Request succeeds"), new XAttribute("classname", name),
                     new XAttribute("time", Seconds(response.Elapsed)));
                 if (!result.Passed)
-                    testCase.Add(new XElement("failure", new XAttribute("message", Status(response)), Status(response)));
+                    testCase.Add(new XElement("failure", new XAttribute("message", Xml(Status(response))), Xml(Status(response))));
                 suite.Add(testCase);
             }
             foreach (var test in response.TestResults)
             {
-                var testCase = new XElement("testcase", new XAttribute("name", test.Name), new XAttribute("classname", name),
+                var testCase = new XElement("testcase", new XAttribute("name", Xml(test.Name)), new XAttribute("classname", name),
                     new XAttribute("time", "0"));
                 if (!test.Passed)
-                    testCase.Add(new XElement("failure", new XAttribute("message", test.Message ?? "failed"), test.Message ?? ""));
+                    testCase.Add(new XElement("failure", new XAttribute("message", Xml(test.Message ?? "failed")), Xml(test.Message)));
                 suite.Add(testCase);
             }
             if (!response.HasResponse && response.TestResults.Count > 0)
-                suite.Add(new XElement("system-err", response.Error));
+                suite.Add(new XElement("system-err", Xml(response.Error)));
             suites.Add(suite);
         }
 
         return new XDocument(new XDeclaration("1.0", "utf-8", null), suites).ToString(SaveOptions.None);
     }
+
+    /// <summary>XML forbids most control characters (even escaped); one from a response body must not cost the whole report.</summary>
+    private static string Xml(string? text) =>
+        string.Concat((text ?? "").EnumerateRunes().Select(r => !r.IsBmp || XmlConvert.IsXmlChar((char)r.Value) ? r.ToString() : "\uFFFD"));
 
     private static int FailureCount(RequestRunResult r) =>
         r.Response.TestResults.Count == 0 ? (r.Passed ? 0 : 1) : r.Response.TestResults.Count(t => !t.Passed);

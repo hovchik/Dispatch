@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using Dispatch.Application.Requests;
 using Dispatch.Domain;
 
@@ -9,6 +10,9 @@ public static class Curl
 {
     public static bool LooksLikeCurl(string text) => text.TrimStart().StartsWith("curl ", StringComparison.OrdinalIgnoreCase)
                                                      || text.TrimStart().StartsWith("curl.exe ", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>curl's one-letter options that take a value, which may follow without a space.</summary>
+    private const string ShortOptionsWithValue = "AbcCdDeEFHKmoPQrtTuUwxXyYz";
 
     public static ApiRequest Parse(string command)
     {
@@ -27,6 +31,12 @@ public static class Curl
         for (var i = 1; i < args.Count; i++)
         {
             var arg = args[i];
+            // Joined short options: -XPOST is -X POST, -sk is -s -k.
+            if (arg.Length > 2 && arg[0] == '-' && arg[1] != '-')
+            {
+                args.Insert(i + 1, ShortOptionsWithValue.Contains(arg[1]) ? arg[2..] : "-" + arg[2..]);
+                arg = arg[..2];
+            }
             string Next() => i + 1 < args.Count ? args[++i] : throw new FormatException($"Missing value after {arg}.");
 
             // --opt=value form
@@ -75,7 +85,7 @@ public static class Curl
                     var sep = user.IndexOf(':');
                     request.Auth = new AuthSettings
                     {
-                        Mode = AuthMode.Basic,
+                        Mode = request.Auth.Mode is AuthMode.Digest or AuthMode.Ntlm ? request.Auth.Mode : AuthMode.Basic,
                         Username = sep < 0 ? user : user[..sep],
                         Password = sep < 0 ? "" : user[(sep + 1)..]
                     };
@@ -152,7 +162,8 @@ public static class Curl
                     or "-f" or "--fail" or "--no-progress-meter" or "-N" or "--no-buffer":
                     break;
                 case "-o" or "--output" or "-w" or "--write-out" or "--connect-timeout" or "--retry" or "-c" or "--cookie-jar"
-                    or "--cacert" or "--capath" or "--resolve" or "--interface":
+                    or "--cacert" or "--capath" or "--resolve" or "--interface" or "-C" or "-D" or "--dump-header" or "-K" or "-P" or "-Q"
+                    or "-r" or "-t" or "-T" or "-U" or "-y" or "-Y" or "-z":
                     Next(); // options with a value that don't affect the request definition
                     break;
                 default:
@@ -201,7 +212,8 @@ public static class Curl
         }
 
         method ??= request.Body.Mode == BodyMode.None ? "GET" : "POST";
-        request.Method = Enum.TryParse<HttpVerb>(method, ignoreCase: true, out var verb) ? verb : HttpVerb.Get;
+        request.Method = Enum.TryParse<HttpVerb>(method, ignoreCase: true, out var verb) ? verb
+            : throw new FormatException($"Dispatch does not support the HTTP method {method}.");
         request.Name = $"{request.Method.ToString().ToUpperInvariant()} {TrimUrl(url)}";
         return request;
     }
@@ -229,8 +241,12 @@ public static class Curl
     /// <summary>Splits a shell command line: POSIX quoting, backslash / caret / backtick line continuations.</summary>
     internal static List<string> Tokenize(string command)
     {
+        // Copied for Windows cmd: ^"...^" with ^ before every special character. What is left is ordinary double quoting.
+        var isCmd = command.IndexOfAny(['"', '\'']) is var quoted and > 0 && command[quoted - 1] == '^';
         var text = command.Replace("\\\r\n", " ").Replace("\\\n", " ").Replace("^\r\n", " ").Replace("^\n", " ")
             .Replace("`\r\n", " ").Replace("`\n", " ");
+        if (isCmd)
+            text = Regex.Replace(text, @"\^(.)", "$1", RegexOptions.Singleline);
         var args = new List<string>();
         var current = new StringBuilder();
         var inToken = false;

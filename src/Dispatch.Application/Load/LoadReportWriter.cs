@@ -14,7 +14,7 @@ public static class LoadReportWriter
     public const double FailedErrorRate = 0.05;
 
     public static string Verdict(LoadReport report) => report.TotalRequests == 0 ? "NO DATA"
-        : report.Errors == 0 ? "PASSED"
+        : report.Errors == 0 ? report.Stalled ? "DEGRADED" : "PASSED"
         : report.ErrorRate < FailedErrorRate ? "DEGRADED"
         : "FAILED";
 
@@ -33,6 +33,10 @@ public static class LoadReportWriter
         else
             list.Add(new(report.ErrorRate < FailedErrorRate ? InsightLevel.Warning : InsightLevel.Bad,
                 $"{report.Errors:N0} of {report.TotalRequests:N0} requests failed ({report.ErrorRate:P1})."));
+
+        if (report.Stalled)
+            list.Add(new(InsightLevel.Bad, $"{report.Unfinished:N0} request(s) were still waiting for an answer when the test ended, one for " +
+                                           $"{report.LongestWait.TotalSeconds:0.0} s: longer than any answered request took. The server may have stopped responding."));
 
         if (report.Stopped)
             list.Add(new(InsightLevel.Info, $"Stopped early after {report.Duration.TotalSeconds:0.0} s of a planned {report.PlannedDuration.TotalSeconds:0} s."));
@@ -210,6 +214,7 @@ public static class LoadReportWriter
             {
                 ["requests"] = report.TotalRequests,
                 ["errors"] = report.Errors,
+                ["unfinished"] = report.Unfinished,
                 ["errorRate"] = Math.Round(report.ErrorRate, 4),
                 ["requestsPerSecond"] = Math.Round(report.RequestsPerSecond, 2),
                 ["peakRequestsPerSecond"] = report.PeakRequestsPerSecond,

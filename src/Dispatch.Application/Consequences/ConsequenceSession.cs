@@ -218,8 +218,9 @@ internal sealed class ConsequenceSession : IAsyncDisposable
             var source = expectation.Source;
             if (source == ValueSource.JsonPath && path.Trim().Length == 0)
                 source = ValueSource.Body;
-            var values = ResponseValues.Read(new ApiResponse { Body = content, StatusCode = 200 }, source, path);
-            return AssertionEvaluator.Check(values, expectation.Operator, expected).Passed;
+            var response = new ApiResponse { Body = content, StatusCode = 200 };
+            return AssertionEvaluator.Check(ResponseValues.Read(response, source, path), expectation.Operator, expected,
+                ResponseValues.JsonType(response, source, path)).Passed;
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException or RegexMatchTimeoutException
                                        or System.Text.Json.JsonException or InvalidOperationException)

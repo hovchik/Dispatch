@@ -63,6 +63,9 @@ public sealed class FlowResult
     public List<FlowEvent> Events { get; } = [];
     public Dictionary<string, string> EnvironmentUpdates { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Environment variables removed during the run (pm.environment.unset).</summary>
+    public HashSet<string> EnvironmentRemovals { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Every request of the run with its response, for replaying and forking it later.</summary>
     public FlowRecording Recording { get; } = new();
 
@@ -118,6 +121,7 @@ public sealed class FlowRunner(IRequestSender sender)
 
         foreach (var (k, v) in variables.EnvironmentUpdates)
             result.EnvironmentUpdates[k] = v;
+        result.EnvironmentRemovals.UnionWith(variables.EnvironmentRemovals);
         result.Duration = stopwatch.Elapsed;
         result.Recording.Passed = result.Passed;
         result.Recording.Steps = FlowRunDiff.Outcomes(result);

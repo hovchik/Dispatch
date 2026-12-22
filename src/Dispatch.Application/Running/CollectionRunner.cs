@@ -46,6 +46,9 @@ public sealed class RunReport
 
     /// <summary>Environment variables changed during the run (extraction rules, scripts).</summary>
     public Dictionary<string, string> EnvironmentUpdates { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Environment variables removed during the run (pm.environment.unset).</summary>
+    public HashSet<string> EnvironmentRemovals { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, string> GlobalUpdates { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Snapshots recorded or updated during the run: request id → assertion index → snapshot.</summary>
@@ -149,6 +152,7 @@ public sealed class CollectionRunner(IRequestSender sender)
             report.Duration = stopwatch.Elapsed;
             foreach (var (k, v) in variables.EnvironmentUpdates)
                 report.EnvironmentUpdates[k] = v;
+            report.EnvironmentRemovals.UnionWith(variables.EnvironmentRemovals);
             foreach (var (k, v) in variables.GlobalUpdates)
                 report.GlobalUpdates[k] = v;
             return report;

@@ -94,6 +94,18 @@ public sealed class LoadReport
     public int VirtualUsers { get; init; }
     public int TotalRequests { get; init; }
     public int Errors { get; init; }
+
+    /// <summary>Calls still waiting for an answer when the test ended (streaming sessions, which are meant to stay open, don't count).</summary>
+    public int Unfinished { get; init; }
+
+    /// <summary>How long the oldest of the <see cref="Unfinished"/> calls had been waiting.</summary>
+    public TimeSpan LongestWait { get; init; }
+
+    /// <summary>
+    /// Every closed-model test ends with some calls in flight; they mean trouble only when one had waited longer than any
+    /// answered call took (and noticeably long).
+    /// </summary>
+    public bool Stalled => LongestWait.TotalMilliseconds > Math.Max(1000, Latency.Max);
     public double RequestsPerSecond => Duration.TotalSeconds > 0 ? TotalRequests / Duration.TotalSeconds : 0;
     public double ErrorRate => TotalRequests == 0 ? 0 : (double)Errors / TotalRequests;
     public LatencyStats Latency { get; init; } = LatencyStats.From([]);
@@ -107,7 +119,7 @@ public sealed class LoadReport
 
     public string ToText() =>
         $"""
-         {TotalRequests} requests in {Duration.TotalSeconds:0.0} s with {VirtualUsers} virtual users · {RequestsPerSecond:0.0} req/s · {ErrorRate:P1} errors
+         {TotalRequests} requests in {Duration.TotalSeconds:0.0} s with {VirtualUsers} virtual users · {RequestsPerSecond:0.0} req/s · {ErrorRate:P1} errors{(Unfinished > 0 ? $" · {Unfinished} unfinished (longest wait {LongestWait.TotalSeconds:0.0} s)" : "")}
          latency ms  min {Latency.Min:0}  avg {Latency.Mean:0}  p50 {Latency.P50:0}  p90 {Latency.P90:0}  p95 {Latency.P95:0}  p99 {Latency.P99:0}  max {Latency.Max:0}
          statuses    {string.Join("  ", Statuses.OrderBy(s => s.Key).Select(s => $"{s.Key}: {s.Value}"))}
          {string.Join(Environment.NewLine, PerRequest.Select(r => $"  {r.Name,-40} {r.Count,7} req  {r.Errors,5} err  p95 {r.Latency.P95,6:0} ms"))}
@@ -161,6 +173,8 @@ public sealed class LoadTester(IRequestSender sender)
         var errorOrder = new List<string>();
         var gate = new Lock();
         var active = 0;
+        var unfinished = 0;
+        var longestWait = TimeSpan.Zero;
         var clock = Stopwatch.StartNew();
         var startedAt = DateTimeOffset.Now;
 
@@ -224,11 +238,16 @@ public sealed class LoadTester(IRequestSender sender)
                         }
                         catch (OperationCanceledException)
                         {
+                            CutOff(request, sentAtSecond);
                             break;
                         }
-                        // A request cut off by the end of the test isn't a real error.
+                        // A request cut off by the end of the test isn't a real error, but it is reported as unfinished.
                         if (stop.IsCancellationRequested && !response.HasResponse)
+                        {
+                            if (response.Messages.Count == 0)
+                                CutOff(request, sentAtSecond);
                             break;
+                        }
 
                         var failedChecks = options.RunChecks && response.TestResults.Any(t => !t.Passed);
                         var stream = IsStreaming(request.Kind) || response.Messages.Count > 0 ? Streamed(response, sentAt, sentAtSecond) : null;
@@ -300,6 +319,8 @@ public sealed class LoadTester(IRequestSender sender)
             VirtualUsers = users,
             TotalRequests = all.Count,
             Errors = all.Count(s => s.Error),
+            Unfinished = unfinished,
+            LongestWait = longestWait,
             Latency = LatencyStats.From(all.Select(s => s.Ms).ToList()),
             Statuses = all.GroupBy(s => s.Status).ToDictionary(g => g.Key, g => g.Count()),
             PerRequest = all.GroupBy(s => s.Request).Select(g => new LoadRequestStats(g.Key, g.Count(), g.Count(s => s.Error),
@@ -309,6 +330,18 @@ public sealed class LoadTester(IRequestSender sender)
             SampleErrors = errorOrder.Select(m => errorSamples[m] == 1 ? m : $"{m} (×{errorSamples[m]})").ToList(),
             Streaming = Streaming(all, clock.Elapsed)
         };
+
+        void CutOff(ApiRequest request, TimeSpan sent)
+        {
+            if (IsStreaming(request.Kind))
+                return;
+            lock (gate)
+            {
+                unfinished++;
+                if (clock.Elapsed - sent is var waited && waited > longestWait)
+                    longestWait = waited;
+            }
+        }
 
         LoadSnapshot Snapshot()
         {

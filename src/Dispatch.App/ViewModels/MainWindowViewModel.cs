@@ -601,7 +601,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, ITabHost, IH
         {
             case CollectionAction.Run:
                 Dialogs.ShowTool(new RunnerViewModel(collection, _services.Runner, Dialogs, () => ActiveEnvironment,
-                    updates => Environments.ApplyUpdatesAsync(updates)));
+                    (updates, removals) => Environments.ApplyUpdatesAsync(updates, removals)));
                 break;
             case CollectionAction.LoadTest:
                 Dialogs.ShowTool(new LoadTestViewModel(collection, _services.LoadTester, Dialogs, () => ActiveEnvironment));

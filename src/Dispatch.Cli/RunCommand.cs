@@ -109,13 +109,15 @@ public static class RunCommand
                 Console.WriteLine($"{reporter} report: {Path.GetFullPath(path)}");
         }
 
-        if (args.Flag("save-env") && environment is not null && report.EnvironmentUpdates.Count > 0)
+        if (args.Flag("save-env") && environment is not null && report.EnvironmentUpdates.Count + report.EnvironmentRemovals.Count > 0)
         {
             foreach (var (k, v) in report.EnvironmentUpdates)
                 environment.SetVariable(k, v);
+            environment.Variables.RemoveAll(v => v.Enabled && report.EnvironmentRemovals.Contains(v.Key.Trim()));
             await workspace.SaveEnvironmentAsync(environment);
             if (!silent)
-                Console.WriteLine($"Saved {report.EnvironmentUpdates.Count} variable(s) to environment {environment.Name}.");
+                Console.WriteLine($"Saved {report.EnvironmentUpdates.Count} variable(s) to environment {environment.Name}" +
+                                  (report.EnvironmentRemovals.Count > 0 ? $", removed {string.Join(", ", report.EnvironmentRemovals)}." : "."));
         }
 
         if (report.SnapshotUpdates.Count > 0)

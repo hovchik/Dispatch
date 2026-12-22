@@ -26,6 +26,7 @@ public sealed class KafkaExecutor : IProtocolExecutor
         var produce = s.Mode is MessagingMode.Publish or MessagingMode.PublishAndSubscribe;
         using var log = new MessageLog(context, consume ? s.ListenSeconds : 0, s.MaxMessages, cancellationToken);
         var failed = false;
+        var delivered = false;
         var reason = "OK";
         var errors = new List<string>();
 
@@ -66,6 +67,7 @@ public sealed class KafkaExecutor : IProtocolExecutor
                 using var produceTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 produceTimeout.CancelAfter(request.Settings.TimeoutMs > 0 ? request.Settings.TimeoutMs : 30_000);
                 var result = await producer.ProduceAsync(s.Topic, message, produceTimeout.Token).ConfigureAwait(false);
+                delivered = true;
                 log.Sent(s.Payload, $"{result.Topic}[{result.Partition.Value}]@{result.Offset.Value}" +
                                     (message.Key is null ? "" : $" key={message.Key}"));
                 reason = $"Delivered to partition {result.Partition.Value} at offset {result.Offset.Value}";
@@ -109,7 +111,7 @@ public sealed class KafkaExecutor : IProtocolExecutor
             reason = ex.Error.Reason;
             log.Failure(reason);
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !consume)
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && produce && !delivered)
         {
             failed = true;
             reason = "Timed out waiting for the broker to acknowledge the record.";

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Dispatch.Application.Formatting;
+using Dispatch.Application.Interop;
 using Dispatch.Application.Requests;
 using Dispatch.Domain;
 
@@ -13,16 +14,19 @@ public static class CaptureConverter
 
     public static ApiRequest ToRequest(CapturedExchange exchange)
     {
+        var warnings = new List<string>();
         var request = new ApiRequest
         {
             Name = $"{exchange.Method} {Shorten(exchange.Path)}",
-            Method = Enum.TryParse<HttpVerb>(exchange.Method, ignoreCase: true, out var verb) ? verb : HttpVerb.Get,
+            Method = ImportResult.Method(exchange.Method, exchange.Path, warnings),
             Url = QueryString.WithParams(StripQuery(exchange.Url), QueryString.Parse(exchange.Url)),
             QueryParams = QueryString.Parse(exchange.Url),
             Headers = exchange.RequestHeaders
                 .Where(h => !IgnoredRequestHeaders.Contains(h.Key.ToLowerInvariant()))
                 .Select(h => h.Clone()).ToList()
         };
+
+        request.Description = string.Join("\n", warnings);
 
         if (exchange.RequestBody.Length > 0)
         {

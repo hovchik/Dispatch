@@ -106,6 +106,11 @@ public sealed class CollectionRepository(IDbContextFactory<DispatchDbContext> fa
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.Requests.Where(r => r.CollectionId == collectionId).ExecuteDeleteAsync(ct);
+        // Flows and monitors are only reachable through their collection.
+        await db.Flows.Where(f => f.CollectionId == collectionId).ExecuteDeleteAsync(ct);
+        var monitors = db.Monitors.Where(m => m.CollectionId == collectionId);
+        await db.MonitorRuns.Where(r => monitors.Any(m => m.Id == r.MonitorId)).ExecuteDeleteAsync(ct);
+        await monitors.ExecuteDeleteAsync(ct);
         await db.Collections.Where(c => c.Id == collectionId).ExecuteDeleteAsync(ct);
         await tx.CommitAsync(ct);
     }

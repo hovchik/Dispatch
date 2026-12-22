@@ -51,6 +51,12 @@ public static class ResponseValues
         }
     }
 
+    /// <summary>The JSON type of the first value a JSONPath selects, which <see cref="Read"/>'s text no longer shows ("123" or 123). Null for other sources.</summary>
+    internal static string? JsonType(ApiResponse response, ValueSource source, string path) =>
+        source == ValueSource.JsonPath && JsonPath.Select(ParseJson(BodyForJson(response)), path) is { Count: > 0 } found
+            ? JsonSchemaValidator.TypeOf(found[0])
+            : null;
+
     /// <summary>Streaming responses are matched against their received messages as a JSON array when the body is empty.</summary>
     private static string BodyForJson(ApiResponse response)
     {

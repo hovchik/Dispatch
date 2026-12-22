@@ -54,7 +54,19 @@ public sealed class AmqpExecutor : IProtocolExecutor
             log.Info($"Connected to {address} (vhost {factory.VirtualHost})");
             try
             {
-                await using var channel = await connection.CreateChannelAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+                await using var channel = await connection.CreateChannelAsync(
+                    new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true), cancellationToken).ConfigureAwait(false);
+
+                string? lost = null;
+                channel.ChannelShutdownAsync += (_, e) =>
+                {
+                    if (e.Initiator != ShutdownInitiator.Application && !log.Token.IsCancellationRequested)
+                    {
+                        lost = $"Connection lost: {e.ReplyCode} {e.ReplyText}";
+                        log.Stop();
+                    }
+                    return Task.CompletedTask;
+                };
 
                 if (consume)
                 {
@@ -75,22 +87,31 @@ public sealed class AmqpExecutor : IProtocolExecutor
                     }
 
                     var consumer = new AsyncEventingBasicConsumer(channel);
-                    consumer.ReceivedAsync += (_, e) =>
+                    consumer.ReceivedAsync += async (_, e) =>
                     {
+                        // Past the message limit or after disconnecting: not acknowledged, so the broker keeps the message.
+                        if (log.Token.IsCancellationRequested)
+                            return;
                         var body = Encoding.UTF8.GetString(e.Body.Span);
                         var headers = e.BasicProperties.Headers is { Count: > 0 } h
                             ? " " + string.Join(" ", h.Select(x => $"{x.Key}={(x.Value is byte[] b ? Encoding.UTF8.GetString(b) : x.Value)}"))
                             : "";
-                        log.Received(body, $"{e.Exchange}/{e.RoutingKey}" + headers, e.Body.Length);
-                        return Task.CompletedTask;
+                        var size = e.Body.Length;
+                        await channel.BasicAckAsync(e.DeliveryTag, multiple: false).ConfigureAwait(false);
+                        log.Received(body, $"{e.Exchange}/{e.RoutingKey}" + headers, size);
                     };
-                    await channel.BasicConsumeAsync(queue, autoAck: true, consumer, cancellationToken).ConfigureAwait(false);
+                    // How many unacknowledged messages the broker may hand us; it takes these back when we leave.
+                    await channel.BasicQosAsync(0, (ushort)(s.MaxMessages is > 0 and < 100 ? s.MaxMessages : 100), false, cancellationToken)
+                        .ConfigureAwait(false);
+                    await channel.BasicConsumeAsync(queue, autoAck: false, consumer, cancellationToken).ConfigureAwait(false);
                     log.Listening();
                 }
 
                 if (publish)
                 {
-                    await PublishAsync(channel, s, request, s.Payload, cancellationToken).ConfigureAwait(false);
+                    using var publishTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    publishTimeout.CancelAfter(request.Settings.TimeoutMs > 0 ? request.Settings.TimeoutMs : 30_000);
+                    await PublishAsync(channel, s, request, s.Payload, publishTimeout.Token).ConfigureAwait(false);
                     log.Sent(s.Payload, $"{(s.Exchange.Length == 0 ? "(default)" : s.Exchange)}/{s.RoutingKey}");
                     reason = "Published";
                 }
@@ -107,9 +128,15 @@ public sealed class AmqpExecutor : IProtocolExecutor
                     }
                     // Not fire-and-forget: a publish in flight must finish (or fail visibly) before the channel is closed.
                     await pump.ConfigureAwait(false);
+                    if (lost is not null)
+                    {
+                        failed = true;
+                        reason = lost;
+                        log.Failure(reason);
+                    }
                 }
             }
-            catch (OperationInterruptedException ex)
+            catch (Exception ex) when (ex is OperationInterruptedException or PublishException)
             {
                 failed = true;
                 reason = Describe(ex);
@@ -117,6 +144,12 @@ public sealed class AmqpExecutor : IProtocolExecutor
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
+            }
+            catch (OperationCanceledException)
+            {
+                failed = true;
+                reason = "Timed out waiting for the broker to confirm the message.";
+                log.Failure(reason);
             }
 
             try
@@ -156,12 +189,13 @@ public sealed class AmqpExecutor : IProtocolExecutor
         catch (OperationCanceledException)
         {
         }
-        catch (Exception ex) when (ex is AlreadyClosedException or OperationInterruptedException or ObjectDisposedException)
+        catch (Exception ex) when (ex is AlreadyClosedException or OperationInterruptedException or PublishException or ObjectDisposedException)
         {
             log.Failure("Not sent: " + Describe(ex));
         }
     }
 
+    /// <summary>Completes when the broker confirmed the message; throws when it refused it or no queue takes it (mandatory).</summary>
     private static ValueTask PublishAsync(IChannel channel, AmqpSettings s, ApiRequest request, string payload, CancellationToken ct)
     {
         var properties = new BasicProperties
@@ -174,7 +208,7 @@ public sealed class AmqpExecutor : IProtocolExecutor
         var headers = s.Headers.Concat(request.Headers).Where(h => h.IsActive).ToList();
         if (headers.Count > 0)
             properties.Headers = headers.ToDictionary(h => h.Key.Trim(), h => (object?)h.Value);
-        return channel.BasicPublishAsync(s.Exchange.Trim(), s.RoutingKey.Trim(), mandatory: false, properties,
+        return channel.BasicPublishAsync(s.Exchange.Trim(), s.RoutingKey.Trim(), mandatory: true, properties,
             Encoding.UTF8.GetBytes(payload), ct);
     }
 
@@ -210,6 +244,8 @@ public sealed class AmqpExecutor : IProtocolExecutor
     private static string Describe(Exception ex) => ex switch
     {
         OperationInterruptedException oie when oie.ShutdownReason is { } r => $"{r.ReplyCode} {r.ReplyText}",
+        PublishReturnException r => $"Not delivered: no queue receives this exchange and routing key ({r.ReplyCode} {r.ReplyText})",
+        PublishException => "Not delivered: the broker refused the message",
         BrokerUnreachableException b when b.InnerException is { } inner => inner.Message,
         _ => ex.Message
     };

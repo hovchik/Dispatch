@@ -80,10 +80,11 @@ public static class FlowCommand
             }
             Console.WriteLine();
 
-            if (args.Flag("save-env") && environment is not null && result.EnvironmentUpdates.Count > 0)
+            if (args.Flag("save-env") && environment is not null && result.EnvironmentUpdates.Count + result.EnvironmentRemovals.Count > 0)
             {
                 foreach (var (k, v) in result.EnvironmentUpdates)
                     environment.SetVariable(k, v);
+                environment.Variables.RemoveAll(v => v.Enabled && result.EnvironmentRemovals.Contains(v.Key.Trim()));
                 await workspace.SaveEnvironmentAsync(environment);
             }
             allPassed &= result.Passed;

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Dispatch.Application.Requests;
 using Dispatch.Domain;
 
@@ -88,7 +89,7 @@ public static class Postman
         }
         else
         {
-            request.Method = Enum.TryParse<HttpVerb>(r["method"]?.ToString(), ignoreCase: true, out var m) ? m : HttpVerb.Get;
+            request.Method = ImportResult.Method(r["method"]?.ToString(), name, result.Warnings);
             request.Url = Url(r["url"], out var disabledQuery);
             request.QueryParams = QueryString.Parse(request.Url).Concat(disabledQuery).ToList();
             request.Headers = (r["header"] as JsonArray ?? []).Select(h => new KeyValueItem(
@@ -202,7 +203,8 @@ public static class Postman
             {
                 var key = variable?["key"]?.ToString();
                 if (!string.IsNullOrEmpty(key))
-                    raw = raw.Replace(":" + key, variable?["value"]?.ToString() is { Length: > 0 } value ? value : "{{" + key + "}}");
+                    raw = Regex.Replace(raw, $@":{Regex.Escape(key)}(?![\w-])",
+                        _ => variable?["value"]?.ToString() is { Length: > 0 } value ? value : "{{" + key + "}}");
             }
             return raw;
         }
@@ -480,7 +482,7 @@ public static class Postman
             p = p[1..];
         if (p.Length > 0 && !p.StartsWith('.') && !p.StartsWith('['))
             p = "." + p;
-        return System.Text.RegularExpressions.Regex.IsMatch(p, @"^(\.[A-Za-z_$][\w$]*|\[\d+\])*$") ? p : null;
+        return Regex.IsMatch(p, @"^(\.[A-Za-z_$][\w$]*|\[\d+\])*$") ? p : null;
     }
 
     private static JsonObject Event(string listen, string script) => new()
