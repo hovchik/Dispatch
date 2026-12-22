@@ -81,13 +81,8 @@ public sealed class OAuth2TokenProvider(IHttpClientSource clients, IOAuth2Intera
             _shared.TryRemove(KeyValuePair.Create(key, shared));
     }
 
-    private static string SharedKey(AuthSettings auth)
-    {
-        var settings = auth.Clone();
-        settings.OAuth2AccessToken = settings.OAuth2RefreshToken = "";
-        settings.OAuth2ExpiresAt = null;
-        return JsonSerializer.Serialize(settings);
-    }
+    // Includes the request's own tokens: they are all that tells two users of one client apart.
+    private static string SharedKey(AuthSettings auth) => JsonSerializer.Serialize(auth);
 
     private static bool IsUsable(AuthSettings auth) => !string.IsNullOrEmpty(auth.OAuth2AccessToken)
         && (auth.OAuth2ExpiresAt is null || auth.OAuth2ExpiresAt > DateTimeOffset.UtcNow + ExpirySkew);

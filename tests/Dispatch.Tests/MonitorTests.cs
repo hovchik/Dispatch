@@ -18,9 +18,14 @@ public class CronScheduleTests
     [InlineData("30 2 * * *", "2026-10-25T02:30:00+02:00", "2026-10-26T02:30:00+01:00")]   // 02:30 happens twice: once
     [InlineData("*/30 * * * *", "2026-10-25T02:30:00+02:00", "2026-10-25T02:00:00+01:00")] // every half hour keeps going
     [InlineData("*/30 * * * *", "2026-03-29T01:30:00+01:00", "2026-03-29T03:00:00+02:00")]
-    public void Next_follows_the_wall_clock_when_the_clocks_change(string cron, string after, string expected)
+    // Clocks there move by half an hour: back at 02:00 on 5 April, forward at 02:00 on 4 October.
+    [InlineData("15 2 * * *", "2026-04-04T02:15:00+11:00", "2026-04-05T02:15:00+10:30", "Australia/Lord_Howe")]
+    [InlineData("45 1 * * *", "2026-04-05T01:45:00+11:00", "2026-04-06T01:45:00+10:30", "Australia/Lord_Howe")]
+    [InlineData("15 2 * * *", "2026-10-03T02:15:00+10:30", "2026-10-04T02:45:00+11:00", "Australia/Lord_Howe")]
+    [InlineData("45 2 * * *", "2026-10-04T02:45:00+11:00", "2026-10-05T02:45:00+11:00", "Australia/Lord_Howe")]
+    public void Next_follows_the_wall_clock_when_the_clocks_change(string cron, string after, string expected, string zone = "Europe/Berlin")
     {
-        var next = CronSchedule.Parse(cron).Next(DateTimeOffset.Parse(after), TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin"));
+        var next = CronSchedule.Parse(cron).Next(DateTimeOffset.Parse(after), TimeZoneInfo.FindSystemTimeZoneById(zone));
         Assert.Equal(DateTimeOffset.Parse(expected), next);
         Assert.Equal(DateTimeOffset.Parse(expected).Offset, next!.Value.Offset);
     }

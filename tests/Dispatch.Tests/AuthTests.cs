@@ -138,6 +138,31 @@ public sealed class OAuth2Tests : IAsyncLifetime
         Assert.Equal(3, _tokenRequests.Count);
     }
 
+    [Theory]
+    [InlineData(1)]  // both signed in
+    [InlineData(-1)] // both expired: each is refreshed with its own refresh token
+    public async Task Requests_signed_in_as_different_users_never_share_a_token(int expiresInHours)
+    {
+        var used = new List<string>();
+        var sender = new Dispatch.Application.Requests.RequestSender([new FakeExecutor(r =>
+        {
+            used.Add(r.Auth.Token);
+            return new ApiResponse { StatusCode = 200, Succeeded = true };
+        })], new NullHistory(), oauth: new OAuth2TokenProvider(_pool, new FakeBrowser(_pool)));
+
+        var client = Auth(OAuth2GrantType.AuthorizationCode); // its redirect port is random, so both users must get this one
+        foreach (var user in new[] { "admin", "user" })
+        {
+            var auth = client.Clone();
+            auth.OAuth2AccessToken = user;
+            auth.OAuth2RefreshToken = "refresh-" + user;
+            auth.OAuth2ExpiresAt = DateTimeOffset.UtcNow.AddHours(expiresInHours);
+            await sender.SendAsync(new ApiRequest { Url = "http://x", Auth = auth }, new Dispatch.Application.Requests.SendOptions(), CancellationToken.None);
+        }
+
+        Assert.Equal(expiresInHours > 0 ? ["admin", "user"] : ["at-1", "at-2"], used);
+    }
+
     [Fact]
     public async Task Expired_token_is_refreshed_with_the_refresh_token()
     {

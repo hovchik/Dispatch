@@ -121,6 +121,7 @@ public sealed class FolderSyncService(ICollectionRepository collections, string 
                     if (appRequests.TryGetValue(d.Key, out var existing))
                         incoming.SortOrder = existing.SortOrder;
                     // A file copied from another synced collection still has that request's id; saving it as is would move the original here.
+                    // shortcut: a file moved here from that folder looks the same until that folder is synced, so it gets a new id too; compare both folders if ids must survive moves.
                     elsewhere ??= (await collections.GetAllAsync(ct)).Where(c => c.Id != collectionId).SelectMany(c => c.Requests).Select(r => r.Id).ToHashSet();
                     if (elsewhere.Contains(incoming.Id))
                     {
