@@ -315,6 +315,7 @@ public sealed class CheckAccuracyTests
     [InlineData("$[?(@.price > 1)].n", "a")]
     [InlineData("$[?(@.price != 5)].n", "b")]
     [InlineData("$[?(@.id == 9007199254740993)].n", "a")]
+    [InlineData("$[?(@.price == 1e400)].n", "")]
     public void Json_filters(string path, string expected) =>
         Assert.Equal(expected, string.Join(",", JsonPath.Select(JsonNode.Parse(
             """[{"n":"a","price":5,"id":9007199254740993},{"n":"b","id":9007199254740992}]"""), path).Select(JsonPath.ToText)));
@@ -327,6 +328,9 @@ public sealed class CheckAccuracyTests
     [InlineData("1234567890.12", AssertionOperator.Equals, "1234567890.13", false)]
     [InlineData("1.0", AssertionOperator.Equals, "1", true)]
     [InlineData("1e400", AssertionOperator.Equals, "1e400", true)]
+    [InlineData("1e400", AssertionOperator.Equals, "1", false)]
+    [InlineData("1", AssertionOperator.Equals, "1e400", false)]
+    [InlineData("1e400", AssertionOperator.Equals, "2e400", false)]
     [InlineData("\"123\"", AssertionOperator.IsType, "string", true)]
     [InlineData("\"123\"", AssertionOperator.IsType, "number", false)]
     [InlineData("\"true\"", AssertionOperator.IsType, "boolean", false)]

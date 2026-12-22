@@ -179,8 +179,12 @@ public sealed class AssertionEvaluator(IContractValidator? contractValidator = n
             && decimal.TryParse(y, NumberStyles.Float, CultureInfo.InvariantCulture, out var dy)
             && decimal.IsInteger(dx) && decimal.IsInteger(dy))
             return dx == dy;
-        return TryNumber(x, out var a) && TryNumber(y, out var b)
-               && (a.Equals(b) || Math.Abs(a - b) <= 1e-14 * Math.Max(Math.Abs(a), Math.Abs(b)));
+        if (!TryNumber(x, out var a) || !TryNumber(y, out var b))
+            return false;
+        // shortcut: numbers beyond double's range (1e400) equal only the same text, not 10e399; parse the exponents if that matters.
+        if (!double.IsFinite(a) || !double.IsFinite(b))
+            return string.Equals(x.Trim(), y.Trim(), StringComparison.OrdinalIgnoreCase);
+        return a.Equals(b) || Math.Abs(a - b) <= 1e-14 * Math.Max(Math.Abs(a), Math.Abs(b));
     }
 
     private static JsonNode? Normalize(JsonNode? node) => node switch
