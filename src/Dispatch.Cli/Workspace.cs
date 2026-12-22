@@ -124,6 +124,9 @@ public sealed class Workspace(IServiceProvider services)
         }
         if (Directory.Exists(source))
         {
+            // Exporting removes files of requests it does not know, which would delete the ones that could not be read.
+            if (DispatchFormat.ImportFolder(source).Warnings is { Count: > 0 } unreadable)
+                throw new UsageException($"Nothing was written to {source}: fix these request files first.\n  " + string.Join("\n  ", unreadable));
             DispatchFormat.ExportFolder(collection, source, bundled);
             return Path.GetFullPath(source);
         }

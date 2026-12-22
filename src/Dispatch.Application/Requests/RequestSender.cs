@@ -168,12 +168,23 @@ public sealed class RequestSender : IRequestSender
         // 2. Variables, then auth that needs a network round-trip.
         var resolved = RequestResolver.Resolve(working, variables.Merged());
         AuthSettings? refreshedAuth = null;
+        AuthSettings? sharedAuth = null;
         if (resolved.Auth.Mode == AuthMode.OAuth2 && _oauth is not null)
         {
             try
             {
-                var token = await _oauth.GetAccessTokenAsync(resolved.Auth, cancellationToken).ConfigureAwait(false);
-                refreshedAuth = resolved.Auth.Clone();
+                string token;
+                if (options.Interactive)
+                {
+                    // A request tab keeps (and can clear) its own token.
+                    token = await _oauth.GetAccessTokenAsync(resolved.Auth, cancellationToken).ConfigureAwait(false);
+                    refreshedAuth = resolved.Auth;
+                }
+                else
+                {
+                    token = await _oauth.GetSharedAccessTokenAsync(resolved.Auth, cancellationToken).ConfigureAwait(false);
+                    sharedAuth = resolved.Auth;
+                }
                 resolved.Auth = new AuthSettings { Mode = AuthMode.Bearer, Token = token };
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -220,6 +231,8 @@ public sealed class RequestSender : IRequestSender
             response = ApiResponse.Failed(ex.Message, TimeSpan.Zero, resolved.Url, resolved.Kind);
         }
         response.RefreshedAuth = refreshedAuth;
+        if (response.StatusCode == 401 && sharedAuth is not null)
+            _oauth!.ForgetSharedToken(sharedAuth, resolved.Auth.Token);
 
         // 4. Extraction rules, then assertions (which may reference the extracted values).
         var (extracted, extractFailures) = AssertionEvaluator.Extract(resolved, response, variables.Resolve);

@@ -26,6 +26,8 @@ internal sealed class FakeExecutor(Func<ApiRequest, ApiResponse> respond) : IPro
 
 internal sealed class NullHistory : IHistoryRepository
 {
+    public Task<IReadOnlyList<HistorySummary>> GetSummariesAsync(int take, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<HistorySummary>>([]);
+    public Task<HistoryEntry?> GetAsync(Guid entryId, CancellationToken ct = default) => Task.FromResult<HistoryEntry?>(null);
     public Task<IReadOnlyList<HistoryEntry>> GetRecentAsync(int take, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<HistoryEntry>>([]);
     public Task AddAsync(HistoryEntry entry, CancellationToken ct = default) => Task.CompletedTask;
     public Task DeleteAsync(Guid entryId, CancellationToken ct = default) => Task.CompletedTask;

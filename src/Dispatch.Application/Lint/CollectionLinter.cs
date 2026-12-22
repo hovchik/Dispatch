@@ -80,6 +80,10 @@ public static partial class CollectionLinter
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SecretNameRegex();
 
+    /// <summary>Literal credentials that an export or sync of <paramref name="collection"/> writes in plain text.</summary>
+    public static IReadOnlyList<LintProblem> HardcodedSecrets(RequestCollection collection) =>
+        Lint(collection).Problems.Where(p => p.RuleId == LintRules.HardcodedSecret).ToList();
+
     public static LintReport Lint(RequestCollection collection, LintOptions? options = null)
     {
         options ??= new LintOptions();

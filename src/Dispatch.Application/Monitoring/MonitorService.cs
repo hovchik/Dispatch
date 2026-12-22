@@ -105,6 +105,7 @@ public sealed class MonitorService(CollectionRunner runner, IAlertSender? alerts
     private async Task DispatchAlertsAsync(MonitorDefinition monitor, MonitorRun run, bool? previousPassed, CancellationToken ct)
     {
         var recovered = run.Passed && previousPassed == false;
+        var failures = new List<string>();
         foreach (var target in monitor.Alerts.Where(a => a.Enabled && !string.IsNullOrWhiteSpace(a.Target)))
         {
             var shouldSend = target.Trigger switch
@@ -121,10 +122,11 @@ public sealed class MonitorService(CollectionRunner runner, IAlertSender? alerts
             {
                 await alerts!.SendAsync(target, message, ct).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                Debug.WriteLine($"Alert to {target.Channel} failed: {ex.Message}");
+                failures.Add($" {target.Channel} alert was not sent: {ex.Message}");
             }
         }
+        run.Summary += string.Concat(failures);
     }
 }

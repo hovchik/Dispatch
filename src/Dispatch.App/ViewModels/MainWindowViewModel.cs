@@ -298,6 +298,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, ITabHost, IH
             await Task.WhenAll(Collections.LoadAsync(), History.LoadAsync(), Environments.LoadAsync());
             IsWelcomeOpen = await _services.Settings.GetAsync(SettingKeys.WelcomeDismissed) is null;
             RestoreTabs(await _services.Settings.GetAsync(SettingKeys.OpenTabs));
+            _tabsRestored = true;
         });
 
         if (Tabs.Count == 0)
@@ -315,18 +316,34 @@ public sealed partial class MainWindowViewModel : ObservableObject, ITabHost, IH
 
     /// <summary>Remembers the open tabs (including unsaved edits) so the next start reopens them.</summary>
     public string SnapshotOpenTabs() => JsonSerializer.Serialize(new OpenTabsState(
-        Tabs.Select(t => new OpenTab(t.ToModel(), t.IsDirty)).ToList(),
+        Tabs.Select(t =>
+        {
+            var request = t.ToModel();
+            request.UpdatedAt = default; // "now" otherwise, and the autosave would see a change every time
+            return new OpenTab(request, t.IsDirty);
+        }).ToList(),
         SelectedTab is null ? -1 : Tabs.IndexOf(SelectedTab)), TabJson);
 
+    private readonly SemaphoreSlim _tabSave = new(1, 1);
+    private bool _tabsRestored;
+
+    /// <summary>Does nothing when startup failed before the saved tabs were read: they must not be replaced by an empty one.</summary>
     public async Task SaveOpenTabsAsync(string snapshot)
     {
+        if (!_tabsRestored)
+            return;
+        await _tabSave.WaitAsync(); // An autosave still running must not finish after, and overwrite, the save on exit.
         try
         {
             await _services.Settings.SetAsync(SettingKeys.OpenTabs, snapshot);
         }
         catch
         {
-            // The app is closing; there is nowhere left to report this.
+            // The app may be closing; there is nowhere left to report this.
+        }
+        finally
+        {
+            _tabSave.Release();
         }
     }
 
@@ -673,7 +690,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, ITabHost, IH
                     {
                         var target = Path.Combine(folder, DispatchFormat.Slug(collection.Name));
                         DispatchFormat.ExportFolder(collection, target);
-                        ShowInfo($"Exported {collection.Requests.Count} request(s) to {target}");
+                        ShowExported($"Exported {collection.Requests.Count} request(s) to {target}", collection);
                     }
                 });
                 break;
@@ -690,11 +707,20 @@ public sealed partial class MainWindowViewModel : ObservableObject, ITabHost, IH
                     if (await Dialogs.SaveFileAsync("Export collection", name, filter) is { } path)
                     {
                         await File.WriteAllTextAsync(path, content);
-                        ShowInfo($"Exported to {path}");
+                        ShowExported($"Exported to {path}", collection);
                     }
                 });
                 break;
         }
+    }
+
+    private void ShowExported(string message, RequestCollection collection)
+    {
+        var secrets = Application.Lint.CollectionLinter.HardcodedSecrets(collection);
+        if (secrets.Count == 0)
+            ShowInfo(message);
+        else
+            ShowInfo($"{message}. Warning: {secrets.Count} literal credential(s) were written in plain text, e.g. {secrets[0].Owner}: {secrets[0].Location}. Use {{{{variables}}}} instead.", 20);
     }
 
     // ---- Help & onboarding -------------------------------------------------------------------

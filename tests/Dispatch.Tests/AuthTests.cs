@@ -110,6 +110,35 @@ public sealed class OAuth2Tests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Sends_with_the_same_settings_share_one_token_until_it_is_rejected()
+    {
+        var status = 200;
+        var used = new System.Collections.Concurrent.ConcurrentBag<string>();
+        var sender = new Dispatch.Application.Requests.RequestSender([new FakeExecutor(r =>
+        {
+            used.Add(r.Auth.Token);
+            return new ApiResponse { StatusCode = status, Succeeded = status == 200 };
+        })], new NullHistory(), oauth: new OAuth2TokenProvider(_pool, new FakeBrowser(_pool)));
+        var request = new ApiRequest { Url = "http://x", Auth = Auth(OAuth2GrantType.ClientCredentials) };
+        Task Send() => sender.SendAsync(request, new Dispatch.Application.Requests.SendOptions(), CancellationToken.None);
+
+        await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => Send()));
+        Assert.Single(_tokenRequests);
+        Assert.Equal(["at-1"], used.Distinct());
+
+        // Other settings never get this token.
+        request.Auth.OAuth2Scope = "admin";
+        await Send();
+        Assert.Equal(2, _tokenRequests.Count);
+
+        // A 401 means the token was revoked: the next send fetches another.
+        status = 401;
+        await Send();
+        await Send();
+        Assert.Equal(3, _tokenRequests.Count);
+    }
+
+    [Fact]
     public async Task Expired_token_is_refreshed_with_the_refresh_token()
     {
         var provider = new OAuth2TokenProvider(_pool, new FakeBrowser(_pool));

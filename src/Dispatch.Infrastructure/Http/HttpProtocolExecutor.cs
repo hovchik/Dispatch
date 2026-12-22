@@ -102,8 +102,8 @@ public sealed class HttpProtocolExecutor(
 
     /// <summary>
     /// Sends with automatic redirects off and follows 3xx responses manually: Set-Cookie from every hop goes into the jar,
-    /// each hop gets the jar's cookies for its own URL, 301/302/303 switch to GET without a body (except for GET/HEAD),
-    /// 307/308 keep method and body, and Authorization is not forwarded to another origin.
+    /// each hop gets the jar's cookies for its own URL, 303 switches to GET without a body (except for GET/HEAD), 301/302 do so
+    /// for POST only (as HttpClient and browsers do), 307/308 keep the previous hop's method and body, and Authorization is not forwarded to another origin.
     /// </summary>
     private async Task<ApiResponse> SendFollowingRedirectsAsync(HttpRequestMessage first, RequestSettings settings,
         NetworkCredential? credentials, bool userCookieHeader, CancellationToken ct)
@@ -148,8 +148,13 @@ public sealed class HttpProtocolExecutor(
     private async Task<HttpRequestMessage> BuildHopAsync(HttpRequestMessage first, HttpRequestMessage previous, Uri target, int status,
         Uri origin, bool userCookieHeader, CancellationToken ct)
     {
-        var keepMethodAndBody = status is 307 or 308 || first.Method == HttpMethod.Get || first.Method == HttpMethod.Head;
-        var next = new HttpRequestMessage(keepMethodAndBody ? first.Method : HttpMethod.Get, target)
+        var keepMethodAndBody = status switch
+        {
+            301 or 302 => previous.Method != HttpMethod.Post,
+            303 => previous.Method == HttpMethod.Get || previous.Method == HttpMethod.Head,
+            _ => true
+        };
+        var next = new HttpRequestMessage(keepMethodAndBody ? previous.Method : HttpMethod.Get, target)
         {
             Version = first.Version,
             VersionPolicy = first.VersionPolicy
@@ -168,12 +173,12 @@ public sealed class HttpProtocolExecutor(
         else if (cookies!.GetCookieHeader(target) is { Length: > 0 } cookieHeader)
             next.Headers.TryAddWithoutValidation("Cookie", cookieHeader);
 
-        if (keepMethodAndBody && first.Content is not null)
+        if (keepMethodAndBody && previous.Content is not null)
         {
             // The body was already buffered to describe the raw request, so it can be read again.
-            var bytes = await first.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+            var bytes = await previous.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
             next.Content = new ByteArrayContent(bytes);
-            foreach (var header in first.Content.Headers)
+            foreach (var header in previous.Content.Headers)
                 next.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
         }
         return next;

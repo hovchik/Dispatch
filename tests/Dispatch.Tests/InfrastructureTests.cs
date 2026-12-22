@@ -210,6 +210,23 @@ public sealed class PersistenceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task History_summaries_leave_the_response_in_the_database()
+    {
+        var repo = new HistoryRepository(_factory);
+        var full = new HistoryEntry { Url = "/full", StatusCode = 200, Request = new ApiRequest { Name = "Full" }, Response = new ResponseSnapshot { Body = "big" } };
+        await repo.AddAsync(full);
+        await repo.AddAsync(new HistoryEntry { Url = "/empty", Timestamp = DateTimeOffset.UtcNow.AddMinutes(1) });
+
+        var summaries = await repo.GetSummariesAsync(2);
+
+        Assert.Equal(["/empty", "/full"], summaries.Select(s => s.Url));
+        Assert.Equal([false, true], summaries.Select(s => s.HasResponse));
+        Assert.Equal("Full", summaries[1].Request.Name);
+        Assert.Equal("big", (await repo.GetAsync(full.Id))!.Response!.Body);
+        Assert.Null(await repo.GetAsync(Guid.NewGuid()));
+    }
+
+    [Fact]
     public async Task Sender_records_history_and_reports_build_errors_without_throwing()
     {
         var history = new HistoryRepository(_factory);

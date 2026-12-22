@@ -7,6 +7,7 @@ using Dispatch.Application.Grpc;
 using Dispatch.Application.Mock;
 using Dispatch.Application.Variables;
 using Dispatch.Domain;
+using Dispatch.Infrastructure.Http;
 using Dispatch.Infrastructure.Protocols.Grpc;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -93,10 +94,9 @@ public sealed class MockServer(GrpcSchemaProvider? grpcSchemas = null) : IAsyncD
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(k =>
         {
-            var address = options.Public ? IPAddress.Any : IPAddress.Loopback;
-            k.Listen(address, options.Port, o => o.Protocols = HttpProtocols.Http1AndHttp2);
+            k.ListenLocal(options.Public, options.Port, HttpProtocols.Http1AndHttp2);
             if (options.GrpcPort is { } grpcPort)
-                k.Listen(address, grpcPort, o => o.Protocols = HttpProtocols.Http2);
+                k.ListenLocal(options.Public, grpcPort, HttpProtocols.Http2);
             k.Limits.MaxRequestBodySize = 10 * 1024 * 1024;
         });
         var app = builder.Build();
@@ -114,7 +114,7 @@ public sealed class MockServer(GrpcSchemaProvider? grpcSchemas = null) : IAsyncD
         }
         _app = app;
 
-        var urls = app.Urls.Select(u => new Uri(u.Replace("[::]", "localhost").Replace("0.0.0.0", "localhost").Replace("127.0.0.1", "localhost"))).ToList();
+        var urls = app.Urls.Select(u => new Uri(u.Replace("[::]", "localhost").Replace("0.0.0.0", "localhost"))).ToList();
         BaseUrl = urls.FirstOrDefault(u => options.Port == 0 || u.Port == options.Port) ?? urls.FirstOrDefault();
         GrpcUrl = options.GrpcPort is null ? null : urls.FirstOrDefault(u => u.Port == options.GrpcPort) ?? urls.LastOrDefault();
     }

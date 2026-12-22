@@ -294,7 +294,8 @@ the exit code is 1.
 * **Capture proxy**: point a browser, app or `HTTP(S)_PROXY` at Dispatch and it records traffic — HTTP, and HTTPS
   decrypted with an on-the-fly per-host certificate from a local CA you install. Filter traffic, save it to a collection
   or export **HAR**, and get a **traffic report** (hosts, endpoints, status codes, content types, slowest and failed calls)
-  as HTML or JSON. `dispatch capture` records from the CLI.
+  as HTML or JSON. `dispatch capture` records from the CLI. Server certificates
+  are verified; use `--insecure` (or the checkbox) for a test server with a self-signed one.
 * **Fake data**: 100+ Postman-compatible dynamic values — `{{$randomFullName}}`, `{{$randomEmail}}`,
   `{{$randomCompanyName}}`, `{{$randomInt(1,100)}}`, `{{$randomDate(-30,30)}}` and more, with `{{$` autocomplete.
 * **Documentation**: generate a self-contained **HTML reference** (sidebar, search, examples, code samples; secrets

@@ -43,7 +43,8 @@ public static class Program
           dispatch flow <collection> [--name n]   Run saved test flow(s) of a collection
           dispatch monitor [--once|--watch] [...]  Run scheduled monitors and send alerts
           dispatch capture [--port 8899] [...]     Record proxied traffic to a HAR or Dispatch collection
-                                                  (--network 3g, or --latency 300ms --bandwidth 1mbps --loss 2%)
+                                                  (--network 3g, or --latency 300ms --bandwidth 1mbps --loss 2%,
+                                                  --insecure for servers with a self-signed certificate)
           dispatch fuzz-client [--port 8899] [...] Vary responses to an app through a proxy to find how it breaks
                                                   (--host h, --window 5s, --kinds NullField,EmptyArray,…, --duration 10m)
           dispatch lint <collection> [...]     Static checks: undefined/unused variables, hard-coded secrets, no assertions,
@@ -151,7 +152,7 @@ public static class Program
         catch (Exception ex) when (ex is FormatException or FileNotFoundException or IOException or HttpRequestException
                                        or InvalidOperationException or UnauthorizedAccessException or ArgumentException
                                        or System.Net.Sockets.SocketException or System.Text.Json.JsonException
-                                       or Microsoft.Data.Sqlite.SqliteException)
+                                       or Microsoft.Data.Sqlite.SqliteException or System.Security.Cryptography.CryptographicException)
         {
             Console.Error.WriteLine($"error: {ex.Message}");
             return ExitError;
@@ -209,6 +210,8 @@ public static class Program
         var (collection, _) = await workspace.LoadCollectionAsync(parsed.Positionals[0], null);
         var format = (parsed.Option("format") ?? "dispatch").ToLowerInvariant();
         var slug = DispatchFormat.Slug(collection.Name);
+        foreach (var secret in Dispatch.Application.Lint.CollectionLinter.HardcodedSecrets(collection))
+            Console.Error.WriteLine($"warning: {secret.Owner}: {secret.Message}");
 
         switch (format)
         {

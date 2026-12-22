@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
@@ -44,10 +45,56 @@ public sealed class OAuth2TokenProvider(IHttpClientSource clients, IOAuth2Intera
     private static readonly TimeSpan ExpirySkew = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan InteractiveTimeout = TimeSpan.FromMinutes(5);
 
+    /// <summary>How long a shared token is reused when the server does not say when it expires.</summary>
+    private static readonly TimeSpan UnknownLifetime = TimeSpan.FromMinutes(5);
+
+    private readonly ConcurrentDictionary<string, SharedToken> _shared = new(StringComparer.Ordinal);
+
+    private sealed class SharedToken(AuthSettings auth)
+    {
+        public AuthSettings Auth { get; } = auth;
+        public SemaphoreSlim Gate { get; } = new(1, 1);
+    }
+
+    public async Task<string> GetSharedAccessTokenAsync(AuthSettings auth, CancellationToken ct)
+    {
+        var shared = _shared.GetOrAdd(SharedKey(auth), _ => new SharedToken(auth.Clone()));
+        await shared.Gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var cached = IsUsable(shared.Auth);
+            var token = await GetAccessTokenAsync(shared.Auth, ct).ConfigureAwait(false);
+            if (!cached)
+                shared.Auth.OAuth2ExpiresAt ??= DateTimeOffset.UtcNow + UnknownLifetime;
+            return token;
+        }
+        finally
+        {
+            shared.Gate.Release();
+        }
+    }
+
+    public void ForgetSharedToken(AuthSettings auth, string token)
+    {
+        var key = SharedKey(auth);
+        if (_shared.TryGetValue(key, out var shared) && shared.Auth.OAuth2AccessToken == token)
+            _shared.TryRemove(KeyValuePair.Create(key, shared));
+    }
+
+    private static string SharedKey(AuthSettings auth)
+    {
+        var settings = auth.Clone();
+        settings.OAuth2AccessToken = settings.OAuth2RefreshToken = "";
+        settings.OAuth2ExpiresAt = null;
+        return JsonSerializer.Serialize(settings);
+    }
+
+    private static bool IsUsable(AuthSettings auth) => !string.IsNullOrEmpty(auth.OAuth2AccessToken)
+        && (auth.OAuth2ExpiresAt is null || auth.OAuth2ExpiresAt > DateTimeOffset.UtcNow + ExpirySkew);
+
     public async Task<string> GetAccessTokenAsync(AuthSettings auth, CancellationToken ct)
     {
-        if (!string.IsNullOrEmpty(auth.OAuth2AccessToken)
-            && (auth.OAuth2ExpiresAt is null || auth.OAuth2ExpiresAt > DateTimeOffset.UtcNow + ExpirySkew))
+        if (IsUsable(auth))
             return auth.OAuth2AccessToken;
 
         if (string.IsNullOrWhiteSpace(auth.OAuth2TokenUrl))

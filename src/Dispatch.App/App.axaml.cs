@@ -45,8 +45,21 @@ public sealed class App : Avalonia.Application
             };
             // Remember the open tabs so the next start picks up where the user left off.
             // The snapshot is taken on the UI thread; the write runs off it so blocking here cannot deadlock.
+            // It is also saved while running, so a crash or power cut loses at most the last half minute of edits.
+            var savedTabs = "";
+            var autosave = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+            autosave.Tick += (_, _) =>
+            {
+                var snapshot = viewModel.SnapshotOpenTabs();
+                if (snapshot == savedTabs)
+                    return;
+                savedTabs = snapshot;
+                Task.Run(() => viewModel.SaveOpenTabsAsync(snapshot));
+            };
+            autosave.Start();
             window.Closing += (_, _) =>
             {
+                autosave.Stop();
                 var snapshot = viewModel.SnapshotOpenTabs();
                 Task.Run(() => viewModel.SaveOpenTabsAsync(snapshot)).GetAwaiter().GetResult();
             };

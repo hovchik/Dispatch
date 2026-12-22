@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using Dispatch.Application.Webhooks;
 using Dispatch.Domain;
+using Dispatch.Infrastructure.Http;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -43,7 +44,7 @@ public sealed class WebhookReceiver : IWebhookReceiver, IAsyncDisposable
             builder.Logging.ClearProviders();
             builder.WebHost.ConfigureKestrel(k =>
             {
-                k.Listen(options.Public ? IPAddress.Any : IPAddress.Loopback, options.Port, o => o.Protocols = HttpProtocols.Http1AndHttp2);
+                k.ListenLocal(options.Public, options.Port, HttpProtocols.Http1AndHttp2);
                 // Oversized bodies are read and cut by the handler (and flagged), rather than rejected with 413.
                 k.Limits.MaxRequestBodySize = null;
             });
@@ -60,7 +61,7 @@ public sealed class WebhookReceiver : IWebhookReceiver, IAsyncDisposable
                 throw;
             }
             _app = app;
-            var url = app.Urls.Select(u => new Uri(u.Replace("[::]", "localhost").Replace("0.0.0.0", "localhost").Replace("127.0.0.1", "localhost")))
+            var url = app.Urls.Select(u => new Uri(u.Replace("[::]", "localhost").Replace("0.0.0.0", "localhost")))
                 .FirstOrDefault() ?? new Uri($"http://localhost:{options.Port}/");
             BaseUrl = url;
             Port = url.Port;

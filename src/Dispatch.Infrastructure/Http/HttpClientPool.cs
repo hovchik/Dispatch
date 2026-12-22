@@ -124,22 +124,64 @@ public sealed class HttpClientPool : IHttpClientSource, IDisposable
         if (timings is not null)
             timings.Dns = Stopwatch.GetElapsedTime(start, resolvedAt);
 
-        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-        try
-        {
-            await socket.ConnectAsync(addresses, endpoint.Port, ct).ConfigureAwait(false);
-        }
-        catch
-        {
-            socket.Dispose();
-            throw;
-        }
+        var socket = await ConnectFirstAsync(addresses, endpoint.Port, ct).ConfigureAwait(false);
         if (timings is not null)
         {
             timings.ConnectedAt = Stopwatch.GetTimestamp();
             timings.Connect = Stopwatch.GetElapsedTime(resolvedAt, timings.ConnectedAt);
         }
         return new NetworkStream(socket, ownsSocket: true);
+    }
+
+    /// <summary>
+    /// Connects to the first address that answers, giving each a short head start over the next (RFC 8305). One after the
+    /// other, "localhost" with a server on 127.0.0.1 only takes about two seconds on Windows, where a refusal is retried.
+    /// </summary>
+    private static async Task<Socket> ConnectFirstAsync(IPAddress[] addresses, int port, CancellationToken ct)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var attempts = new List<Task<Socket>>();
+        var next = 0;
+        try
+        {
+            while (true)
+            {
+                if (next < addresses.Length)
+                    attempts.Add(ConnectOneAsync(addresses[next++], port, stop.Token));
+                var any = Task.WhenAny(attempts);
+                if (next < addresses.Length)
+                    await Task.WhenAny(any, Task.Delay(250, stop.Token)).ConfigureAwait(false);
+                else
+                    await any.ConfigureAwait(false);
+                if (!any.IsCompleted)
+                    continue;
+                var finished = await any.ConfigureAwait(false);
+                attempts.Remove(finished);
+                if (finished.IsCompletedSuccessfully || (attempts.Count == 0 && next == addresses.Length) || ct.IsCancellationRequested)
+                    return await finished.ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync().ConfigureAwait(false);
+            foreach (var late in attempts) // One that connected anyway must not leak; a failed one is observed.
+                _ = late.ContinueWith(t => { if (t.IsCompletedSuccessfully) t.Result.Dispose(); else _ = t.Exception; }, TaskScheduler.Default);
+        }
+    }
+
+    private static async Task<Socket> ConnectOneAsync(IPAddress address, int port, CancellationToken ct)
+    {
+        var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            await socket.ConnectAsync(address, port, ct).ConfigureAwait(false);
+            return socket;
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
     }
 
     public void Dispose()

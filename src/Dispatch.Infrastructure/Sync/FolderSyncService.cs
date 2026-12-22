@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Dispatch.Application.Abstractions;
 using Dispatch.Application.Interop;
+using Dispatch.Application.Lint;
 using Dispatch.Application.Sync;
 using Dispatch.Domain;
 
@@ -98,6 +99,8 @@ public sealed class FolderSyncService(ICollectionRepository collections, string 
         var conflicts = new List<SyncConflict>();
         var folderRequests = folderCollection.Requests.ToDictionary(r => r.Id.ToString(), r => r);
         var appRequests = app.Requests.ToDictionary(r => r.Id.ToString(), r => r);
+        var next = SyncEngine.NextState(plan);
+        HashSet<Guid>? elsewhere = null;
 
         // 1. Folder → app.
         foreach (var d in plan)
@@ -117,6 +120,14 @@ public sealed class FolderSyncService(ICollectionRepository collections, string 
                     incoming.CollectionId = collectionId;
                     if (appRequests.TryGetValue(d.Key, out var existing))
                         incoming.SortOrder = existing.SortOrder;
+                    // A file copied from another synced collection still has that request's id; saving it as is would move the original here.
+                    elsewhere ??= (await collections.GetAllAsync(ct)).Where(c => c.Id != collectionId).SelectMany(c => c.Requests).Select(r => r.Id).ToHashSet();
+                    if (elsewhere.Contains(incoming.Id))
+                    {
+                        incoming.Id = Guid.NewGuid();
+                        next.Remove(d.Key);
+                        next[incoming.Id.ToString()] = DispatchFormat.RequestJson(incoming);
+                    }
                     await collections.SaveRequestAsync(incoming, ct);
                     changes.Add(new SyncChange(d.Key, name, d.Action));
                     break;
@@ -151,9 +162,11 @@ public sealed class FolderSyncService(ICollectionRepository collections, string 
             if (folderRequests.TryGetValue(key, out var theirs))
                 view.Requests.Add(theirs);
         DispatchFormat.ExportFolder(view, folder);
+        var written = changes.Where(c => c.Action == SyncAction.ToFolder).Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
+        if (written.Count > 0)
+            warnings.AddRange(CollectionLinter.HardcodedSecrets(view).Where(p => p.RequestId is not { } id || written.Contains(id.ToString())).Select(p => $"{p.Owner}: {p.Message}"));
 
         // 3. Record what both sides now agree on.
-        var next = SyncEngine.NextState(plan);
         SaveState(collectionId, folder, next);
 
         return new SyncResult { CollectionId = collectionId, Folder = folder, Changes = changes, Conflicts = conflicts, Warnings = warnings };

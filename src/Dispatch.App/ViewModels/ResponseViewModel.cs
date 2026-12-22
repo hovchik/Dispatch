@@ -190,8 +190,9 @@ public sealed partial class ResponseViewModel : ObservableObject
         if (path is null)
             return;
         await File.WriteAllBytesAsync(path, BodyContent);
-        CopyFeedback = "Saved";
-        await Task.Delay(1500);
+        // shortcut: only the part kept for display can be saved; stream large bodies to disk if whole downloads are needed.
+        CopyFeedback = Model.IsBodyTruncated ? $"Saved the first {Dispatch.Infrastructure.Http.HttpRequestExecutor.MaxDisplayBytes / (1024 * 1024)} MB only (response is larger)" : "Saved";
+        await Task.Delay(Model.IsBodyTruncated ? 8000 : 1500);
         CopyFeedback = null;
     }
 

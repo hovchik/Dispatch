@@ -12,6 +12,20 @@ namespace Dispatch.Tests;
 public class CronScheduleTests
 {
     [Theory]
+    [InlineData("0 9 * * *", "2026-03-28T09:00:00+01:00", "2026-03-29T09:00:00+02:00")]    // the day the clocks go forward
+    [InlineData("0 9 * * *", "2026-10-24T09:00:00+02:00", "2026-10-25T09:00:00+01:00")]    // and back
+    [InlineData("30 2 * * *", "2026-03-28T02:30:00+01:00", "2026-03-29T03:30:00+02:00")]   // 02:30 does not exist: an hour later
+    [InlineData("30 2 * * *", "2026-10-25T02:30:00+02:00", "2026-10-26T02:30:00+01:00")]   // 02:30 happens twice: once
+    [InlineData("*/30 * * * *", "2026-10-25T02:30:00+02:00", "2026-10-25T02:00:00+01:00")] // every half hour keeps going
+    [InlineData("*/30 * * * *", "2026-03-29T01:30:00+01:00", "2026-03-29T03:00:00+02:00")]
+    public void Next_follows_the_wall_clock_when_the_clocks_change(string cron, string after, string expected)
+    {
+        var next = CronSchedule.Parse(cron).Next(DateTimeOffset.Parse(after), TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin"));
+        Assert.Equal(DateTimeOffset.Parse(expected), next);
+        Assert.Equal(DateTimeOffset.Parse(expected).Offset, next!.Value.Offset);
+    }
+
+    [Theory]
     [InlineData("*/5 * * * *", "2026-01-01T10:05:00", true)]
     [InlineData("*/5 * * * *", "2026-01-01T10:06:00", false)]
     [InlineData("0 9 * * *", "2026-01-01T09:00:00", true)]

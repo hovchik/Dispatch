@@ -69,6 +69,15 @@ public interface IOAuth2TokenProvider
 {
     /// <summary>Returns the token, updating the cached token fields on <paramref name="auth"/>.</summary>
     Task<string> GetAccessTokenAsync(AuthSettings auth, CancellationToken ct);
+
+    /// <summary>
+    /// Like <see cref="GetAccessTokenAsync"/>, but every caller with the same settings gets one token, kept until it expires
+    /// (runner, load test, monitors: they send copies of a request, so a token kept on the request would be lost).
+    /// </summary>
+    Task<string> GetSharedAccessTokenAsync(AuthSettings auth, CancellationToken ct);
+
+    /// <summary>Drops a shared token the server rejected, so the next send fetches another.</summary>
+    void ForgetSharedToken(AuthSettings auth, string token);
 }
 
 /// <summary>Validates a response against an OpenAPI contract.</summary>
@@ -132,8 +141,15 @@ public interface IEnvironmentRepository
     Task DeleteAsync(Guid environmentId, CancellationToken ct = default);
 }
 
+/// <summary>A history entry without its response body, for lists.</summary>
+public sealed record HistorySummary(Guid Id, DateTimeOffset Timestamp, RequestKind Kind, HttpVerb Method, string Url, int? StatusCode,
+    double ElapsedMs, ApiRequest Request, bool HasResponse);
+
 public interface IHistoryRepository
 {
+    /// <summary>The newest entries without their responses, which can be megabytes each.</summary>
+    Task<IReadOnlyList<HistorySummary>> GetSummariesAsync(int take, CancellationToken ct = default);
+    Task<HistoryEntry?> GetAsync(Guid entryId, CancellationToken ct = default);
     Task<IReadOnlyList<HistoryEntry>> GetRecentAsync(int take, CancellationToken ct = default);
     Task AddAsync(HistoryEntry entry, CancellationToken ct = default);
     Task DeleteAsync(Guid entryId, CancellationToken ct = default);

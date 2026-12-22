@@ -688,6 +688,7 @@ public sealed partial class CaptureViewModel : ObservableObject, ITool
 
     [ObservableProperty] private string _hostFilter = "";
     [ObservableProperty] private bool _decryptHttps = true;
+    [ObservableProperty] private bool _allowInsecure;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ProxyAddress), nameof(ProxyEnvironment))]
@@ -896,6 +897,7 @@ public sealed partial class CaptureViewModel : ObservableObject, ITool
                 Public = AllowRemote,
                 HostFilter = HostFilter.Trim(),
                 DecryptHttps = DecryptHttps,
+                AllowInsecure = AllowInsecure,
                 MaxBodyBytes = (int)Math.Clamp(MaxBodyKb, 1, 100 * 1024) * 1024,
                 Network = SelectedNetwork
             });
