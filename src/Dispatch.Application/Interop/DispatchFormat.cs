@@ -79,11 +79,14 @@ public static class DispatchFormat
 
     /// <summary>
     /// Writes <c>collection.dispatch.json</c> plus one <c>NN-name.request.json</c> per request, in sub-folders
-    /// mirroring request folders. Files of requests that no longer exist are removed.
+    /// mirroring request folders. Files of requests that no longer exist are removed. Throws a <see cref="FormatException"/>
+    /// and writes nothing when the folder holds a request file that cannot be read, since that would be lost.
     /// </summary>
     public static void ExportFolder(RequestCollection collection, string directory, IEnumerable<ApiEnvironment>? environments = null)
     {
         Directory.CreateDirectory(directory);
+        if (ImportFolder(directory).Warnings is { Count: > 0 } unreadable)
+            throw new FormatException($"Nothing was written to {directory}: fix these request files first.\n  " + string.Join("\n  ", unreadable));
         var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         var meta = new JsonObject { ["dispatch"] = FormatVersion, ["collection"] = CollectionNode(collection) };

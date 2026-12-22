@@ -48,13 +48,11 @@ public sealed class App : Avalonia.Application
             // It is also saved while running, so a crash or power cut loses at most the last half minute of edits.
             var savedTabs = "";
             var autosave = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
-            autosave.Tick += (_, _) =>
+            autosave.Tick += async (_, _) =>
             {
                 var snapshot = viewModel.SnapshotOpenTabs();
-                if (snapshot == savedTabs)
-                    return;
-                savedTabs = snapshot;
-                Task.Run(() => viewModel.SaveOpenTabsAsync(snapshot));
+                if (snapshot != savedTabs && await Task.Run(() => viewModel.SaveOpenTabsAsync(snapshot)))
+                    savedTabs = snapshot; // Otherwise the next tick tries again.
             };
             autosave.Start();
             window.Closing += (_, _) =>

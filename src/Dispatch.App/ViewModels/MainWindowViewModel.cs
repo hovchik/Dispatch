@@ -328,18 +328,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, ITabHost, IH
     private bool _tabsRestored;
 
     /// <summary>Does nothing when startup failed before the saved tabs were read: they must not be replaced by an empty one.</summary>
-    public async Task SaveOpenTabsAsync(string snapshot)
+    /// <returns>Whether the tabs were saved.</returns>
+    public async Task<bool> SaveOpenTabsAsync(string snapshot)
     {
         if (!_tabsRestored)
-            return;
+            return false;
         await _tabSave.WaitAsync(); // An autosave still running must not finish after, and overwrite, the save on exit.
         try
         {
             await _services.Settings.SetAsync(SettingKeys.OpenTabs, snapshot);
+            return true;
         }
         catch
         {
             // The app may be closing; there is nowhere left to report this.
+            return false;
         }
         finally
         {

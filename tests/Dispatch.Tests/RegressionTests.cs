@@ -172,6 +172,23 @@ public sealed class CliDataLossTests
     }
 
     [Fact]
+    public async Task Export_to_a_folder_with_an_unreadable_request_changes_nothing()
+    {
+        var dir = Cli.TempDir();
+        var source = Path.Combine(dir, "api.dispatch.json");
+        await File.WriteAllTextAsync(source, DispatchFormat.ExportCollection(new RequestCollection { Name = "Api", Requests = [new ApiRequest { Name = "List", Url = "https://x" }] }));
+        var folder = Directory.CreateDirectory(Path.Combine(dir, "out")).FullName;
+        var conflicted = Path.Combine(folder, "007-mine.request.json");
+        await File.WriteAllTextAsync(conflicted, "<<<<<<< HEAD");
+
+        var (exit, output) = await Cli.RunAsync("export", source, "--format", "folder", "--out", folder, "--db", Path.Combine(dir, "db.sqlite"));
+
+        Assert.Equal(2, exit);
+        Assert.Contains("007-mine.request.json", output);
+        Assert.Equal([conflicted], Directory.GetFiles(folder));
+    }
+
+    [Fact]
     public async Task Export_warns_about_a_literal_credential()
     {
         var dir = Cli.TempDir();
