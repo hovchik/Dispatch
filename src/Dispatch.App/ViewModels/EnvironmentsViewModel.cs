@@ -45,9 +45,13 @@ public sealed partial class EnvironmentsViewModel(
         _loading = true;
         try
         {
+            // Unsaved edits are only in the item, so it stays; the list control drops the selection while it is rebuilt.
+            var unsaved = Items.Where(i => i.IsDirty).ToDictionary(i => i.Id);
+            var selectedId = Selected?.Id;
             Items.Clear();
             foreach (var e in envs)
-                Items.Add(new EnvironmentItemViewModel(this, e));
+                Items.Add(unsaved.GetValueOrDefault(e.Id) ?? new EnvironmentItemViewModel(this, e));
+            Selected = Items.FirstOrDefault(i => i.Id == selectedId);
             // Sync the picker first (an item that is not in the picker's list cannot be selected), then pick the
             // wanted one; _loading keeps the transient None the picker pushes meanwhile from being persisted.
             RebuildChoices();

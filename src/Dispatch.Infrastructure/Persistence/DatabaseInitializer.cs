@@ -6,14 +6,42 @@ using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace Dispatch.Infrastructure.Persistence;
 
+/// <summary>
+/// Makes every database call wait until a running <see cref="DatabaseInitializer"/> is done: the window can be used while
+/// the tables are still being created or upgraded. Without one running, nothing waits.
+/// </summary>
+public sealed class StartupDbContextFactory(DbContextOptions<DispatchDbContext> options) : IDbContextFactory<DispatchDbContext>
+{
+    internal Task Startup { get; set; } = Task.CompletedTask;
+
+    /// <summary>Does not wait; for the initializer itself.</summary>
+    public DispatchDbContext CreateDbContext() => new(options);
+
+    public async Task<DispatchDbContext> CreateDbContextAsync(CancellationToken ct = default)
+    {
+        // A failed startup is reported where it was started; the calls that waited then try on their own.
+        await Startup.WaitAsync(ct).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+        ct.ThrowIfCancellationRequested();
+        return CreateDbContext();
+    }
+}
+
 public sealed class DatabaseInitializer(IDbContextFactory<DispatchDbContext> factory)
 {
     private const string SeededKey = "seeded";
 
     /// <summary>Creates the schema on first run and adds a small "Getting started" collection.</summary>
-    public async Task InitializeAsync(CancellationToken ct = default)
+    public Task InitializeAsync(CancellationToken ct = default)
     {
-        await using var db = await factory.CreateOffUiThread(ct);
+        var run = RunAsync(ct);
+        if (factory is StartupDbContextFactory startup)
+            startup.Startup = run;
+        return run;
+    }
+
+    private async Task RunAsync(CancellationToken ct)
+    {
+        await using var db = await Task.FromResult(factory.CreateDbContext()).ConfigureAwait(ConfigureAwaitOptions.ForceYielding); // off the UI thread
         if (!await db.Database.EnsureCreatedAsync(ct))
             await UpgradeSchemaAsync(db, ct);
 

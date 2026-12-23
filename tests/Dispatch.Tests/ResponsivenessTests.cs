@@ -1,8 +1,11 @@
 using System.Data.Common;
+using Dispatch.Application.Abstractions;
 using Dispatch.Domain;
+using Dispatch.Infrastructure;
 using Dispatch.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Dispatch.Tests;
 
@@ -50,6 +53,19 @@ public sealed class ResponsivenessTests : IDisposable
             Assert.True(watch.Commands > 0, name);
             Assert.True(watch.OnUi == 0, $"{name} ran SQL on the UI thread");
         }
+    }
+
+    [Fact]
+    public async Task Changes_made_while_the_database_is_being_created_wait_for_it()
+    {
+        await using var services = new ServiceCollection().AddDispatchCore(Path.Combine(_root, "new.db")).BuildServiceProvider();
+        var collections = services.GetRequiredService<ICollectionRepository>();
+
+        var startup = services.GetRequiredService<DatabaseInitializer>().InitializeAsync();
+        await collections.AddAsync(new RequestCollection { Name = "Added at once" });
+        await startup;
+
+        Assert.Contains(await collections.GetAllAsync(), c => c.Name == "Added at once");
     }
 
     /// <summary>Stands for the UI thread: work posted back to it still counts as running on it.</summary>

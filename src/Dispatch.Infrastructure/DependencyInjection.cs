@@ -21,7 +21,7 @@ public static class DependencyInjection
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(databasePath))!);
 
-        services.AddDbContextFactory<DispatchDbContext>(o => o.UseSqlite($"Data Source={databasePath}"));
+        services.AddDbContextFactory<DispatchDbContext, StartupDbContextFactory>(o => o.UseSqlite($"Data Source={databasePath}"));
         services.AddSingleton<DatabaseInitializer>();
         services.AddSingleton<ISecretProtector>(_ => new SecretProtector(Path.GetDirectoryName(Path.GetFullPath(databasePath))!));
         services.AddSingleton<ICollectionRepository, CollectionRepository>();
