@@ -21,9 +21,19 @@ public sealed partial class HistoryViewModel(IHistoryRepository repository) : Ob
     public event Action<ApiRequest>? OpenRequested;
     public event Action<HistoryEntry, HistoryEntry>? CompareRequested;
 
+    /// <summary>Counts changes to the list, so a load that was overtaken by one reads again instead of showing old rows.</summary>
+    private int _version;
+
     public async Task LoadAsync()
     {
-        var entries = await repository.GetSummariesAsync(PageSize);
+        _version++;
+        int version;
+        IReadOnlyList<HistorySummary> entries;
+        do
+        {
+            version = _version;
+            entries = await repository.GetSummariesAsync(PageSize);
+        } while (version != _version);
         Items.Clear();
         foreach (var e in entries)
             Items.Add(new HistoryItemViewModel(this, e));
@@ -57,6 +67,7 @@ public sealed partial class HistoryViewModel(IHistoryRepository repository) : Ob
     private Task ClearAsync() => Guard(async () =>
     {
         await repository.ClearAsync();
+        _version++;
         Items.Clear();
         IsEmpty = true;
     });
@@ -64,6 +75,7 @@ public sealed partial class HistoryViewModel(IHistoryRepository repository) : Ob
     internal Task DeleteAsync(HistoryItemViewModel item) => Guard(async () =>
     {
         await repository.DeleteAsync(item.Model.Id);
+        _version++;
         Items.Remove(item);
         IsEmpty = Items.Count == 0;
     });

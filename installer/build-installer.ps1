@@ -63,6 +63,7 @@ foreach ($project in @(@{ Path = 'src\Dispatch.App'; Out = $appOut }, @{ Path = 
         'publish', (Join-Path $root $project.Path),
         '-c', 'Release', '-r', 'win-x64', '--self-contained',
         "-p:Version=$Version", '-p:DebugType=none',
+        '-p:PublishReadyToRun=true', # Compiled ahead of time: the app opens in about half the time, for a bigger download.
         '-o', $project.Out)
 }
 

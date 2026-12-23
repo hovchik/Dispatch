@@ -366,14 +366,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, ITabHost, IH
         if (state?.Tabs is not { Count: > 0 })
             return;
 
+        // The window is usable while this loads, so tabs may already be open: keep them, and what they show.
+        var restored = new List<RequestTabViewModel>();
         foreach (var saved in state.Tabs)
         {
             var tab = new RequestTabViewModel(saved.Request, _services.Tabs, this);
             if (saved.IsDirty)
                 tab.IsDirty = true;
             Tabs.Add(tab);
+            restored.Add(tab);
         }
-        SelectedTab = Tabs[Math.Clamp(state.SelectedIndex, 0, Tabs.Count - 1)];
+        SelectedTab ??= restored[Math.Clamp(state.SelectedIndex, 0, restored.Count - 1)];
         OnPropertyChanged(nameof(HasTabs));
     }
 

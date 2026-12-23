@@ -27,16 +27,31 @@ public sealed partial class EnvironmentsViewModel(
     /// <summary>Set while LoadAsync rebuilds the lists so transient Active changes aren't persisted.</summary>
     private bool _loading;
 
+    /// <summary>Counts changes to the list and the pick, so a load that was overtaken by one reads again.</summary>
+    private int _version;
+
     public async Task LoadAsync()
     {
-        var envs = await repository.GetAllAsync();
-        var activeId = await settings.GetAsync(SettingKeys.ActiveEnvironmentId);
+        _version++;
+        int version;
+        IReadOnlyList<ApiEnvironment> envs;
+        string? activeId;
+        do
+        {
+            version = _version;
+            envs = await repository.GetAllAsync();
+            activeId = await settings.GetAsync(SettingKeys.ActiveEnvironmentId);
+        } while (version != _version);
         _loading = true;
         try
         {
+            // Unsaved edits are only in the item, so it stays; the list control drops the selection while it is rebuilt.
+            var unsaved = Items.Where(i => i.IsDirty).ToDictionary(i => i.Id);
+            var selectedId = Selected?.Id;
             Items.Clear();
             foreach (var e in envs)
-                Items.Add(new EnvironmentItemViewModel(this, e));
+                Items.Add(unsaved.GetValueOrDefault(e.Id) ?? new EnvironmentItemViewModel(this, e));
+            Selected = Items.FirstOrDefault(i => i.Id == selectedId);
             // Sync the picker first (an item that is not in the picker's list cannot be selected), then pick the
             // wanted one; _loading keeps the transient None the picker pushes meanwhile from being persisted.
             RebuildChoices();
@@ -60,6 +75,7 @@ public sealed partial class EnvironmentsViewModel(
         }
         if (_loading)
             return;
+        _version++;
         _ = settings.SetAsync(SettingKeys.ActiveEnvironmentId, value.IsNone ? null : value.Id.ToString());
     }
 
@@ -68,6 +84,7 @@ public sealed partial class EnvironmentsViewModel(
     {
         var model = new ApiEnvironment { Name = $"Environment {Items.Count + 1}" };
         await repository.SaveAsync(model);
+        _version++;
         var item = new EnvironmentItemViewModel(this, model);
         Items.Add(item);
         RebuildChoices();
@@ -95,6 +112,7 @@ public sealed partial class EnvironmentsViewModel(
         await Guard(async () =>
         {
             await repository.SaveAsync(model);
+            _version++;
             Active.IsDirty = false;
         });
     }
@@ -102,12 +120,14 @@ public sealed partial class EnvironmentsViewModel(
     internal Task SaveAsync(EnvironmentItemViewModel item) => Guard(async () =>
     {
         await repository.SaveAsync(item.ToModel());
+        _version++;
         item.IsDirty = false;
     });
 
     internal Task DeleteAsync(EnvironmentItemViewModel item) => Guard(async () =>
     {
         await repository.DeleteAsync(item.Id);
+        _version++;
         Items.Remove(item);
         if (Active == item)
             Active = None;
