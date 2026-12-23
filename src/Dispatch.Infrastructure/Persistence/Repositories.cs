@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Dispatch.Application.Abstractions;
 using Dispatch.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -6,6 +7,17 @@ namespace Dispatch.Infrastructure.Persistence;
 
 // Repositories create a short-lived DbContext per operation: the recommended pattern for
 // desktop apps, where a long-lived context would accumulate tracked entities and stale state.
+
+internal static class DbContextFactoryExtensions
+{
+    /// <summary>
+    /// Opens a context and carries on off the caller's (UI) thread. SQLite's async methods really run synchronously, so a
+    /// load awaited on the UI thread would freeze the window until it is done. Small writes stay on the caller's thread:
+    /// that keeps them in the order the user made them, and the objects they save are still being edited there.
+    /// </summary>
+    public static ConfiguredTaskAwaitable<DispatchDbContext> CreateOffUiThread(this IDbContextFactory<DispatchDbContext> factory, CancellationToken ct) =>
+        factory.CreateDbContextAsync(ct).ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+}
 
 /// <summary>Encrypts / decrypts the values of variables marked secret, when a protector is configured.</summary>
 internal static class SecretVariables
@@ -49,7 +61,7 @@ public sealed class CollectionRepository(IDbContextFactory<DispatchDbContext> fa
 {
     public async Task<IReadOnlyList<RequestCollection>> GetAllAsync(CancellationToken ct = default)
     {
-        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var db = await factory.CreateOffUiThread(ct);
         var collections = await db.Collections
             .AsNoTracking()
             .Include(c => c.Requests)
@@ -149,7 +161,7 @@ public sealed class EnvironmentRepository(IDbContextFactory<DispatchDbContext> f
 {
     public async Task<IReadOnlyList<ApiEnvironment>> GetAllAsync(CancellationToken ct = default)
     {
-        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var db = await factory.CreateOffUiThread(ct);
         var environments = await db.Environments.AsNoTracking().OrderBy(e => e.Name).ToListAsync(ct);
         foreach (var environment in environments)
             SecretVariables.Unprotect(environment.Variables, secrets);
@@ -188,7 +200,7 @@ public sealed class HistoryRepository(IDbContextFactory<DispatchDbContext> facto
 
     public async Task<IReadOnlyList<HistorySummary>> GetSummariesAsync(int take, CancellationToken ct = default)
     {
-        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var db = await factory.CreateOffUiThread(ct);
         return await db.History.AsNoTracking()
             .OrderByDescending(h => h.Timestamp)
             .Take(take)
@@ -198,13 +210,13 @@ public sealed class HistoryRepository(IDbContextFactory<DispatchDbContext> facto
 
     public async Task<HistoryEntry?> GetAsync(Guid entryId, CancellationToken ct = default)
     {
-        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var db = await factory.CreateOffUiThread(ct);
         return await db.History.AsNoTracking().FirstOrDefaultAsync(h => h.Id == entryId, ct);
     }
 
     public async Task<IReadOnlyList<HistoryEntry>> GetRecentAsync(int take, CancellationToken ct = default)
     {
-        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var db = await factory.CreateOffUiThread(ct);
         return await db.History.AsNoTracking()
             .OrderByDescending(h => h.Timestamp)
             .Take(take)
@@ -213,7 +225,7 @@ public sealed class HistoryRepository(IDbContextFactory<DispatchDbContext> facto
 
     public async Task AddAsync(HistoryEntry entry, CancellationToken ct = default)
     {
-        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var db = await factory.CreateOffUiThread(ct);
         db.History.Add(entry);
         await db.SaveChangesAsync(ct);
 
@@ -238,7 +250,7 @@ public sealed class FlowRepository(IDbContextFactory<DispatchDbContext> factory)
 {
     public async Task<IReadOnlyList<TestFlow>> GetAllAsync(CancellationToken ct = default)
     {
-        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var db = await factory.CreateOffUiThread(ct);
         return await db.Flows.AsNoTracking().OrderBy(f => f.SortOrder).ThenBy(f => f.Name).ToListAsync(ct);
     }
 
@@ -269,7 +281,7 @@ public sealed class MonitorRepository(IDbContextFactory<DispatchDbContext> facto
 
     public async Task<IReadOnlyList<MonitorDefinition>> GetAllAsync(CancellationToken ct = default)
     {
-        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var db = await factory.CreateOffUiThread(ct);
         var monitors = await db.Monitors.AsNoTracking().OrderBy(m => m.Name).ToListAsync(ct);
         if (secrets is not null)
             foreach (var m in monitors)
@@ -315,7 +327,7 @@ public sealed class MonitorRepository(IDbContextFactory<DispatchDbContext> facto
 
     public async Task<IReadOnlyList<MonitorRun>> GetRunsAsync(Guid monitorId, int take, CancellationToken ct = default)
     {
-        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var db = await factory.CreateOffUiThread(ct);
         return await db.MonitorRuns.AsNoTracking().Where(r => r.MonitorId == monitorId)
             .OrderByDescending(r => r.StartedAt).Take(take).ToListAsync(ct);
     }
@@ -325,7 +337,7 @@ public sealed class SettingsRepository(IDbContextFactory<DispatchDbContext> fact
 {
     public async Task<string?> GetAsync(string key, CancellationToken ct = default)
     {
-        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var db = await factory.CreateOffUiThread(ct);
         return await db.Settings.Where(s => s.Key == key).Select(s => s.Value).FirstOrDefaultAsync(ct);
     }
 

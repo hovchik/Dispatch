@@ -27,10 +27,21 @@ public sealed partial class EnvironmentsViewModel(
     /// <summary>Set while LoadAsync rebuilds the lists so transient Active changes aren't persisted.</summary>
     private bool _loading;
 
+    /// <summary>Counts changes to the list and the pick, so a load that was overtaken by one reads again.</summary>
+    private int _version;
+
     public async Task LoadAsync()
     {
-        var envs = await repository.GetAllAsync();
-        var activeId = await settings.GetAsync(SettingKeys.ActiveEnvironmentId);
+        _version++;
+        int version;
+        IReadOnlyList<ApiEnvironment> envs;
+        string? activeId;
+        do
+        {
+            version = _version;
+            envs = await repository.GetAllAsync();
+            activeId = await settings.GetAsync(SettingKeys.ActiveEnvironmentId);
+        } while (version != _version);
         _loading = true;
         try
         {
@@ -60,6 +71,7 @@ public sealed partial class EnvironmentsViewModel(
         }
         if (_loading)
             return;
+        _version++;
         _ = settings.SetAsync(SettingKeys.ActiveEnvironmentId, value.IsNone ? null : value.Id.ToString());
     }
 
@@ -68,6 +80,7 @@ public sealed partial class EnvironmentsViewModel(
     {
         var model = new ApiEnvironment { Name = $"Environment {Items.Count + 1}" };
         await repository.SaveAsync(model);
+        _version++;
         var item = new EnvironmentItemViewModel(this, model);
         Items.Add(item);
         RebuildChoices();
@@ -95,6 +108,7 @@ public sealed partial class EnvironmentsViewModel(
         await Guard(async () =>
         {
             await repository.SaveAsync(model);
+            _version++;
             Active.IsDirty = false;
         });
     }
@@ -102,12 +116,14 @@ public sealed partial class EnvironmentsViewModel(
     internal Task SaveAsync(EnvironmentItemViewModel item) => Guard(async () =>
     {
         await repository.SaveAsync(item.ToModel());
+        _version++;
         item.IsDirty = false;
     });
 
     internal Task DeleteAsync(EnvironmentItemViewModel item) => Guard(async () =>
     {
         await repository.DeleteAsync(item.Id);
+        _version++;
         Items.Remove(item);
         if (Active == item)
             Active = None;

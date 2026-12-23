@@ -13,7 +13,7 @@ public sealed class DatabaseInitializer(IDbContextFactory<DispatchDbContext> fac
     /// <summary>Creates the schema on first run and adds a small "Getting started" collection.</summary>
     public async Task InitializeAsync(CancellationToken ct = default)
     {
-        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var db = await factory.CreateOffUiThread(ct);
         if (!await db.Database.EnsureCreatedAsync(ct))
             await UpgradeSchemaAsync(db, ct);
 

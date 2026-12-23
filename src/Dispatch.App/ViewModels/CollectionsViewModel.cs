@@ -51,12 +51,23 @@ public sealed partial class CollectionsViewModel(ICollectionRepository repositor
     /// <summary>Collection-level actions handled by the main window (runner, mock server, export, ...).</summary>
     public event Action<CollectionNodeViewModel, CollectionAction>? ActionRequested;
 
+    /// <summary>Counts changes to the tree, so a load that was overtaken by one reads again instead of showing old nodes.</summary>
+    private int _version;
+
     public async Task LoadAsync()
     {
+        _version++;
+        int version;
+        IReadOnlyList<RequestCollection> collections;
+        do
+        {
+            version = _version;
+            collections = await repository.GetAllAsync();
+        } while (version != _version);
+
+        // Read after the wait: the user can open and close folders meanwhile.
         var expanded = Items.SelectMany(i => i.ExpandedKeys()).ToHashSet();
         var firstLoad = Items.Count == 0;
-        var collections = await repository.GetAllAsync();
-
         Items.Clear();
         foreach (var c in collections)
         {
@@ -91,6 +102,7 @@ public sealed partial class CollectionsViewModel(ICollectionRepository repositor
     {
         var model = new RequestCollection { Name = name };
         await repository.AddAsync(model);
+        _version++;
         var node = new CollectionNodeViewModel(this, model) { IsExpanded = true };
         Items.Add(node);
         return node;
@@ -99,11 +111,16 @@ public sealed partial class CollectionsViewModel(ICollectionRepository repositor
     public RequestCollection? Find(Guid? id) => id is null ? null : Items.FirstOrDefault(i => i.Id == id)?.Model;
 
     internal async Task RenameAsync(CollectionNodeViewModel node, string name) =>
-        await Guard(() => repository.RenameAsync(node.Id, name));
+        await Guard(async () =>
+        {
+            await repository.RenameAsync(node.Id, name);
+            _version++;
+        });
 
     internal async Task DeleteAsync(CollectionNodeViewModel node) => await Guard(async () =>
     {
         await repository.DeleteAsync(node.Id);
+        _version++;
         Items.Remove(node);
         foreach (var r in node.Model.Requests)
             RequestDeleted?.Invoke(r.Id);
