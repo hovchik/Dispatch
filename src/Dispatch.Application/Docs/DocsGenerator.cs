@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 using Dispatch.Application.Formatting;
 using Dispatch.Application.Interop;
 using Dispatch.Application.Testing;
@@ -19,7 +20,7 @@ public sealed class DocsOptions
 /// API reference documentation for a collection: a single self-contained HTML page (sidebar, search, light/dark theme)
 /// or Markdown. Descriptions are Markdown. Secret variables are never printed.
 /// </summary>
-public static class DocsGenerator
+public static partial class DocsGenerator
 {
     // ---- HTML ----------------------------------------------------------------------------------------
 
@@ -40,7 +41,7 @@ public static class DocsGenerator
             if (folder.Length > 0)
                 sb.Append($"<li class=\"folder\">{E(folder)}</li>\n");
             foreach (var r in requests)
-                sb.Append($"<li class=\"item\" data-search=\"{E((r.Name + " " + r.Url + " " + folder).ToLowerInvariant())}\"><a href=\"#{Anchor(r)}\">")
+                sb.Append($"<li class=\"item\" data-search=\"{E((r.Name + " " + MaskUrl(r.Url) + " " + folder).ToLowerInvariant())}\"><a href=\"#{Anchor(r)}\">")
                     .Append($"<span class=\"badge {BadgeClass(r)}\">{E(Badge(r))}</span> {E(r.Name)}</a></li>\n");
         }
         sb.Append("</ul></nav>\n<main>\n");
@@ -86,7 +87,7 @@ public static class DocsGenerator
     {
         sb.Append($"<section class=\"endpoint\" id=\"{Anchor(r)}\">\n");
         sb.Append($"<h3><span class=\"badge {BadgeClass(r)}\">{E(Badge(r))}</span> {E(r.Name)}</h3>\n");
-        sb.Append($"<pre class=\"url\">{HighlightVariables(r.Url)}</pre>\n");
+        sb.Append($"<pre class=\"url\">{HighlightVariables(MaskUrl(r.Url))}</pre>\n");
         if (r.Description.Length > 0)
             sb.Append("<div class=\"md\">").Append(Markdown.ToHtml(r.Description)).Append("</div>\n");
 
@@ -181,6 +182,9 @@ public static class DocsGenerator
             var copy = r.Clone();
             // Never leak credentials into published docs: show placeholders instead.
             copy.Auth = MaskAuth(copy.Auth);
+            copy.Url = MaskUrl(copy.Url);
+            foreach (var row in copy.Headers.Concat(copy.QueryParams).Concat(copy.Body.FormFields).Where(IsCredential))
+                row.Value = "<redacted>";
             return CodeGenerator.Generate(copy, target);
         }
         catch (Exception ex) when (ex is ArgumentException or FormatException or InvalidOperationException or UriFormatException)
@@ -188,6 +192,26 @@ public static class DocsGenerator
             return "";
         }
     }
+
+    [GeneratedRegex(@"^(proxy-)?authorization$|cookie$|(^|[-_.])(api[-_]?key|((access|auth|refresh|id|csrf|xsrf|session)[-_]?)?token|(client[-_]?)?secret|password|passwd)$",
+        RegexOptions.IgnoreCase)]
+    private static partial Regex CredentialName();
+
+    [GeneratedRegex(@"(?<=://[^/@:\s]*:)[^/@\s]+(?=@)")]
+    private static partial Regex UrlPassword();
+
+    [GeneratedRegex(@"(?<=[?&])([^=&#]+)=([^&#]*)")]
+    private static partial Regex QueryPair();
+
+    /// <summary>Marked secret, or named like a credential and holding a real value rather than a {{variable}}.</summary>
+    private static bool IsCredential(KeyValueItem row) => row.IsSecret || IsCredential(row.Key, row.Value);
+
+    private static bool IsCredential(string name, string value) =>
+        value.Length > 0 && !value.Contains("{{", StringComparison.Ordinal) && CredentialName().IsMatch(name.Trim());
+
+    private static string MaskUrl(string url) => QueryPair().Replace(
+        UrlPassword().Replace(url, m => m.Value.Contains("{{", StringComparison.Ordinal) ? m.Value : "<redacted>"),
+        m => IsCredential(m.Groups[1].Value, m.Groups[2].Value) ? $"{m.Groups[1].Value}=<redacted>" : m.Value);
 
     private static AuthSettings MaskAuth(AuthSettings auth)
     {
@@ -217,13 +241,13 @@ public static class DocsGenerator
             return;
         sb.Append($"<h4>{E(title)}</h4>\n<table><thead><tr><th>Name</th><th>Value</th><th></th></tr></thead><tbody>\n");
         foreach (var row in active)
-            sb.Append($"<tr><td><code>{E(row.Key)}</code></td><td>{(row.IsSecret ? "<em>secret</em>" : row.IsFile ? "<em>file</em>" : HighlightVariables(row.Value))}</td>")
+            sb.Append($"<tr><td><code>{E(row.Key)}</code></td><td>{(IsCredential(row) ? "<em>secret</em>" : row.IsFile ? "<em>file</em>" : HighlightVariables(row.Value))}</td>")
                 .Append($"<td class=\"meta\">{(row.Enabled ? "" : "optional")}</td></tr>\n");
         sb.Append("</tbody></table>\n");
     }
 
     private static string HighlightVariables(string text) =>
-        System.Text.RegularExpressions.Regex.Replace(E(text), @"\{\{[^{}]+\}\}", m => $"<span class=\"var\">{m.Value}</span>");
+        Regex.Replace(E(text), @"\{\{[^{}]+\}\}", m => $"<span class=\"var\">{m.Value}</span>");
 
     // ---- Markdown ------------------------------------------------------------------------------------
 
@@ -256,7 +280,7 @@ public static class DocsGenerator
                 sb.Append($"## {folder}\n\n");
             foreach (var r in requests)
             {
-                sb.Append($"### {Badge(r)} {r.Name}\n\n```\n{r.Url}\n```\n\n");
+                sb.Append($"### {Badge(r)} {r.Name}\n\n```\n{MaskUrl(r.Url)}\n```\n\n");
                 if (r.Description.Length > 0)
                     sb.Append(r.Description.Trim()).Append("\n\n");
                 MdTable(sb, "Query parameters", r.QueryParams);
@@ -291,7 +315,7 @@ public static class DocsGenerator
             return;
         sb.Append($"**{title}**\n\n| Name | Value |\n| --- | --- |\n");
         foreach (var row in active)
-            sb.Append($"| `{Cell(row.Key)}` | {(row.IsSecret ? "_secret_" : Cell(row.Value))} |\n");
+            sb.Append($"| `{Cell(row.Key)}` | {(IsCredential(row) ? "_secret_" : Cell(row.Value))} |\n");
         sb.Append('\n');
     }
 

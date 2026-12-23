@@ -376,8 +376,8 @@ public static class JsonPath
         {
             return op switch
             {
-                "==" => l == r,
-                "!=" => l != r,
+                "==" => AssertionEvaluator.NumbersEqual(ToText(left), ToText(right)),
+                "!=" => !AssertionEvaluator.NumbersEqual(ToText(left), ToText(right)),
                 "<" => l < r,
                 ">" => l > r,
                 "<=" => l <= r,
@@ -385,6 +385,10 @@ public static class JsonPath
                 _ => false
             };
         }
+
+        // A missing (or null) value is neither smaller nor larger than anything.
+        if (op is not ("==" or "!=") && (left is null || right is null))
+            return false;
 
         var ls = left is null ? null : ToText(left);
         var rs = right is null ? null : ToText(right);

@@ -64,6 +64,16 @@ public sealed class MqttExecutor : IProtocolExecutor
 
         var failed = false;
         var reason = "OK";
+        string? lost = null;
+        client.DisconnectedAsync += e =>
+        {
+            if (!log.Token.IsCancellationRequested)
+            {
+                lost = $"Connection lost: {(e.Exception is null ? e.ReasonString ?? e.Reason.ToString() : Unwrap(e.Exception))}";
+                log.Stop();
+            }
+            return Task.CompletedTask;
+        };
         try
         {
             if (subscribe)
@@ -105,6 +115,12 @@ public sealed class MqttExecutor : IProtocolExecutor
                 {
                 }
                 await pump.ConfigureAwait(false);
+                if (lost is not null)
+                {
+                    failed = true;
+                    reason = lost;
+                    log.Failure(reason);
+                }
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

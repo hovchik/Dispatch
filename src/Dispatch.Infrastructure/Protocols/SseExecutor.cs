@@ -61,6 +61,7 @@ public sealed class SseExecutor(IRequestMessageBuilder builder, IHttpClientSourc
             var headers = response.Headers.Concat(response.Content.Headers)
                 .Select(h => new ResponseHeader(h.Key, string.Join(", ", h.Value))).ToList();
             var body = string.Empty;
+            var lost = false;
 
             if (!response.IsSuccessStatusCode)
             {
@@ -81,8 +82,9 @@ public sealed class SseExecutor(IRequestMessageBuilder builder, IHttpClientSourc
                 {
                     log.Info("Disconnected");
                 }
-                catch (IOException ex)
+                catch (Exception ex) when (ex is IOException or HttpRequestException)
                 {
+                    lost = true;
                     log.Failure(ex.Message);
                 }
             }
@@ -91,7 +93,8 @@ public sealed class SseExecutor(IRequestMessageBuilder builder, IHttpClientSourc
             {
                 Kind = RequestKind.Sse,
                 StatusCode = (int)response.StatusCode,
-                ReasonPhrase = response.ReasonPhrase ?? string.Empty,
+                ReasonPhrase = lost ? "Connection lost" : response.ReasonPhrase ?? string.Empty,
+                Succeeded = lost ? false : null,
                 Elapsed = log.Stopwatch.Elapsed,
                 SizeBytes = log.ReceivedBytes,
                 ContentType = response.Content.Headers.ContentType?.MediaType,

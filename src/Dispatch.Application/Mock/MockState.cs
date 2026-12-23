@@ -134,9 +134,11 @@ public sealed class MockState(MockRouteTable routes, Func<ApiRequest, ResponseEx
                     foreach (var (parentKey, parentValue) in parents)
                         if (item[parentKey] is null)
                             item[parentKey] = Typed(parentValue);
-                    if (item[idKey] is null || item[idKey]?.ToString() is "" or "0")
+                    var taken = resource.Items.Any(i => ValueText(i[idKey]) == ValueText(item[idKey]));
+                    // An id that is only the saved example's (the caller sent none) gives way instead of conflicting.
+                    if (item[idKey] is null || item[idKey]?.ToString() is "" or "0" || (taken && input[idKey] is null))
                         item[idKey] = NextId(resource, idKey);
-                    else if (resource.Items.Any(i => ValueText(i[idKey]) == ValueText(item[idKey])))
+                    else if (taken)
                         return new MockReply(409, Error($"An item with {idKey} {ValueText(item[idKey])} already exists."), "stateful create: conflict");
                     resource.Items.Add(item);
                     resource.Touched = true;

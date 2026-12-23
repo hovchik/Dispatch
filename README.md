@@ -20,7 +20,7 @@ headless CLI, a mock server, response diffs, contract checks and load tests.
 | **Socket.IO** | v4 (Engine.IO), namespaces, auth payload, emit events with arguments, listen to chosen events |
 | **MQTT** | 3.1.1 / 5, publish and subscribe with QoS, retain, TLS, credentials |
 | **Kafka** | Produce (key, headers) and consume (group, offset reset), SASL / SSL |
-| **AMQP (RabbitMQ)** | Publish to exchanges with routing keys and properties, consume from queues or a temporary bound queue |
+| **AMQP (RabbitMQ)** | Publish to exchanges with routing keys and properties (succeeds only when a queue took the message), consume from queues (only the messages shown are taken) or a temporary bound queue |
 | **TCP / UDP** | Raw sockets with text / hex / base64 payloads, line endings and read timeouts |
 
 ## Testing & QA

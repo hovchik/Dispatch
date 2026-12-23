@@ -161,6 +161,7 @@ public sealed class WebSocketExecutor(WebSocketConnector connector) : IProtocolE
         using (socket)
         {
             var connectedIn = log.Stopwatch.Elapsed;
+            string? lost = null;
             log.Info($"Connected to {uri}" + (socket.SubProtocol is { Length: > 0 } p ? $" (subprotocol {p})" : ""));
 
             try
@@ -197,7 +198,8 @@ public sealed class WebSocketExecutor(WebSocketConnector connector) : IProtocolE
             }
             catch (WebSocketException ex) when (!log.Token.IsCancellationRequested)
             {
-                log.Failure(Describe(ex));
+                lost = Describe(ex);
+                log.Failure(lost);
             }
             catch (WebSocketException)
             {
@@ -211,8 +213,8 @@ public sealed class WebSocketExecutor(WebSocketConnector connector) : IProtocolE
             {
                 Kind = RequestKind.WebSocket,
                 StatusCode = 101,
-                ReasonPhrase = socket.CloseStatus is { } status ? $"Closed ({(int)status} {status})" : "Switching Protocols",
-                Succeeded = true,
+                ReasonPhrase = lost is not null ? $"Connection lost: {lost}" : socket.CloseStatus is { } status ? $"Closed ({(int)status} {status})" : "Switching Protocols",
+                Succeeded = lost is null,
                 Elapsed = log.Stopwatch.Elapsed,
                 SizeBytes = log.ReceivedBytes,
                 Messages = log.Messages,

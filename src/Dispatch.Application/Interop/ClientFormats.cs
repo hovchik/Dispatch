@@ -16,7 +16,7 @@ public static class InsomniaV5
         var result = new ImportResult { Format = "Insomnia" };
         var collection = new RequestCollection { Name = root["name"]?.ToString() ?? "Insomnia", Description = root["meta"]?["description"]?.ToString() ?? "" };
         var order = 0;
-        AddItems(root["collection"], "", collection, ref order);
+        AddItems(root["collection"], "", collection, result.Warnings, ref order);
         result.Collections.Add(collection);
 
         if (root["environments"] is JsonObject env)
@@ -29,7 +29,7 @@ public static class InsomniaV5
         return result;
     }
 
-    private static void AddItems(JsonNode? items, string folder, RequestCollection collection, ref int order)
+    private static void AddItems(JsonNode? items, string folder, RequestCollection collection, List<string> warnings, ref int order)
     {
         foreach (var item in items as JsonArray ?? [])
         {
@@ -38,7 +38,7 @@ public static class InsomniaV5
             var name = item["name"]?.ToString() ?? "Request";
             if (item["children"] is JsonArray children)
             {
-                AddItems(children, folder.Length == 0 ? name : $"{folder}/{name}", collection, ref order);
+                AddItems(children, folder.Length == 0 ? name : $"{folder}/{name}", collection, warnings, ref order);
                 continue;
             }
             if (item["url"] is null)
@@ -53,7 +53,7 @@ public static class InsomniaV5
                 Url = Insomnia.ConvertTemplates(item["url"]!.ToString()),
                 Description = item["meta"]?["description"]?.ToString() ?? item["description"]?.ToString() ?? "",
                 Headers = Insomnia.Pairs(item["headers"]),
-                Method = Enum.TryParse<HttpVerb>(item["method"]?.ToString(), true, out var m) ? m : HttpVerb.Get
+                Method = ImportResult.Method(item["method"]?.ToString(), name, warnings)
             };
             request.QueryParams = Insomnia.Pairs(item["parameters"]);
             if (request.QueryParams.Count > 0)
@@ -112,7 +112,7 @@ public static class ThunderClient
                 CollectionId = collection.Id,
                 SortOrder = collection.Requests.Count,
                 Url = r["url"]?.ToString() ?? "",
-                Method = Enum.TryParse<HttpVerb>(r["method"]?.ToString(), true, out var m) ? m : HttpVerb.Get,
+                Method = ImportResult.Method(r["method"]?.ToString(), r["name"]?.ToString(), result.Warnings),
                 Headers = Pairs(r["headers"])
             };
             // Query params are already part of the URL; path params ({id}) are left as written.
@@ -251,27 +251,27 @@ public static class Hoppscotch
         foreach (var root2 in items)
         {
             var collection = new RequestCollection { Name = root2["name"]?.ToString() ?? "Hoppscotch", Description = root2["description"]?.ToString() ?? "" };
-            AddFolder(root2, "", collection);
+            AddFolder(root2, "", collection, result.Warnings);
             result.Collections.Add(collection);
         }
         return result;
     }
 
-    private static void AddFolder(JsonNode folder, string path, RequestCollection collection)
+    private static void AddFolder(JsonNode folder, string path, RequestCollection collection, List<string> warnings)
     {
         foreach (var r in folder["requests"] as JsonArray ?? [])
             if (r is not null)
-                collection.Requests.Add(ToRequest(r, path, collection));
+                collection.Requests.Add(ToRequest(r, path, collection, warnings));
         foreach (var child in folder["folders"] as JsonArray ?? [])
         {
             if (child is null)
                 continue;
             var name = child["name"]?.ToString() ?? "Folder";
-            AddFolder(child, path.Length == 0 ? name : $"{path}/{name}", collection);
+            AddFolder(child, path.Length == 0 ? name : $"{path}/{name}", collection, warnings);
         }
     }
 
-    private static ApiRequest ToRequest(JsonNode r, string folder, RequestCollection collection)
+    private static ApiRequest ToRequest(JsonNode r, string folder, RequestCollection collection, List<string> warnings)
     {
         var request = new ApiRequest
         {
@@ -298,7 +298,7 @@ public static class Hoppscotch
         }
 
         request.Url = ConvertTemplates(r["endpoint"]?.ToString() ?? "");
-        request.Method = Enum.TryParse<HttpVerb>(r["method"]?.ToString(), true, out var m) ? m : HttpVerb.Get;
+        request.Method = ImportResult.Method(r["method"]?.ToString(), request.Name, warnings);
         request.QueryParams = Pairs(r["params"]);
         if (request.QueryParams.Count > 0)
             request.Url = QueryString.WithParams(request.Url, request.QueryParams);
@@ -614,7 +614,7 @@ public static class Bruno
     {
         var result = new ImportResult { Format = "Bruno" };
         var collection = new RequestCollection { Name = root["name"]?.ToString() ?? "Bruno" };
-        AddJsonItems(root["items"], "", collection);
+        AddJsonItems(root["items"], "", collection, result.Warnings);
         Warn(result, collection);
         result.Collections.Add(collection);
 
@@ -628,7 +628,7 @@ public static class Bruno
         return result;
     }
 
-    private static void AddJsonItems(JsonNode? items, string folder, RequestCollection collection)
+    private static void AddJsonItems(JsonNode? items, string folder, RequestCollection collection, List<string> warnings)
     {
         var ordered = (items as JsonArray ?? []).Where(i => i is not null).Select(i => i!)
             .OrderBy(i => i["seq"]?.GetValue<double>() ?? double.MaxValue).ToList();
@@ -638,7 +638,7 @@ public static class Bruno
             var type = item["type"]?.ToString();
             if (type == "folder")
             {
-                AddJsonItems(item["items"], folder.Length == 0 ? name : $"{folder}/{name}", collection);
+                AddJsonItems(item["items"], folder.Length == 0 ? name : $"{folder}/{name}", collection, warnings);
                 continue;
             }
             if (type is not ("http-request" or "graphql-request") || item["request"] is not { } r)
@@ -649,7 +649,7 @@ public static class Bruno
                 Name = name,
                 Folder = folder,
                 Url = r["url"]?.ToString() ?? "",
-                Method = Enum.TryParse<HttpVerb>(r["method"]?.ToString(), true, out var m) ? m : HttpVerb.Get,
+                Method = ImportResult.Method(r["method"]?.ToString(), name, warnings),
                 Headers = JsonPairs(r["headers"]),
                 Description = r["docs"]?.ToString() ?? "",
                 PreRequestScript = r["script"]?["req"]?.ToString() ?? "",

@@ -55,12 +55,12 @@ public sealed partial class RunnerViewModel : ObservableObject, ITool
     private readonly IDialogService _dialogs;
     private readonly RequestCollection _collection;
     private readonly Func<ApiEnvironment?> _environment;
-    private readonly Func<IReadOnlyDictionary<string, string>, Task> _saveEnvironment;
+    private readonly Func<IReadOnlyDictionary<string, string>, IReadOnlyList<string>, Task> _saveEnvironment;
     private CancellationTokenSource? _cts;
     private RunReport? _report;
 
     public RunnerViewModel(RequestCollection collection, CollectionRunner runner, IDialogService dialogs,
-        Func<ApiEnvironment?> environment, Func<IReadOnlyDictionary<string, string>, Task> saveEnvironment)
+        Func<ApiEnvironment?> environment, Func<IReadOnlyDictionary<string, string>, IReadOnlyList<string>, Task> saveEnvironment)
     {
         _runner = runner;
         _dialogs = dialogs;
@@ -210,8 +210,8 @@ public sealed partial class RunnerViewModel : ObservableObject, ITool
             }, progress, _cts.Token);
 
             ShowReport(_report);
-            if (PersistVariables && _report.EnvironmentUpdates.Count > 0)
-                await _saveEnvironment(_report.EnvironmentUpdates);
+            if (PersistVariables && _report.EnvironmentUpdates.Count + _report.EnvironmentRemovals.Count > 0)
+                await _saveEnvironment(_report.EnvironmentUpdates, [.. _report.EnvironmentRemovals]);
         }
         finally
         {

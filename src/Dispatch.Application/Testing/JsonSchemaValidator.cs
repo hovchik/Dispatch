@@ -24,6 +24,12 @@ public sealed class JsonSchemaValidator
         RootDocument = rootDocument ?? schema;
     }
 
+    /// <summary>
+    /// Rules this validator does not know. Kept apart from the errors so they are reported even from inside "not", "if" or
+    /// "anyOf", where a failure can turn into a pass.
+    /// </summary>
+    private readonly HashSet<string> _unsupported = [];
+
     public JsonNode Schema { get; }
     public JsonNode RootDocument { get; }
 
@@ -45,7 +51,9 @@ public sealed class JsonSchemaValidator
     public IReadOnlyList<string> Validate(JsonNode? instance)
     {
         var errors = new List<string>();
+        _unsupported.Clear();
         Check(instance, Schema, "$", errors, 0);
+        errors.AddRange(_unsupported);
         return errors;
     }
 
@@ -106,6 +114,15 @@ public sealed class JsonSchemaValidator
         if (s.ContainsKey("const") && !JsonNode.DeepEquals(s["const"], instance))
             errors.Add($"{path}: expected constant {Show(s["const"])} but got {Show(instance)}");
 
+        foreach (var rule in instance switch
+                 {
+                     JsonObject => UnsupportedForObjects,
+                     JsonArray => s["items"] is JsonArray ? [.. UnsupportedForArrays, "additionalItems"] : UnsupportedForArrays,
+                     _ => []
+                 })
+            if (s[rule] is { } value && !JsonNode.DeepEquals(value, true) && value is not JsonObject { Count: 0 })
+                _unsupported.Add($"{path}: the schema rule '{rule}' is not supported, so it could not be checked");
+
         switch (instance)
         {
             case JsonObject obj:
@@ -118,7 +135,7 @@ public sealed class JsonSchemaValidator
                 CheckString(value.GetValue<string>(), s, path, errors);
                 break;
             case JsonValue value when value.GetValueKind() == JsonValueKind.Number:
-                CheckNumber(double.Parse(value.ToJsonString(), CultureInfo.InvariantCulture), s, path, errors);
+                CheckNumber(value, s, path, errors);
                 break;
         }
 
@@ -155,6 +172,9 @@ public sealed class JsonSchemaValidator
         return errors.Count == 0;
     }
 
+    private static readonly string[] UnsupportedForObjects = ["unevaluatedProperties", "dependentSchemas", "dependencies"];
+    private static readonly string[] UnsupportedForArrays = ["unevaluatedItems", "minContains", "maxContains"];
+
     private void CheckObject(JsonObject obj, JsonObject s, string path, List<string> errors, int depth)
     {
         if (s["required"] is JsonArray required)
@@ -168,6 +188,8 @@ public sealed class JsonSchemaValidator
         foreach (var (name, value) in obj)
         {
             var childPath = $"{path}.{name}";
+            if (s["propertyNames"] is { } nameSchema)
+                Check(JsonValue.Create(name), nameSchema, $"{path}: property name '{name}'", errors, depth + 1);
             var matched = false;
             if (properties is not null && properties.TryGetPropertyValue(name, out var propSchema))
             {
@@ -266,8 +288,9 @@ public sealed class JsonSchemaValidator
             errors.Add($"{path}: '{value}' is not a valid {format}");
     }
 
-    private static void CheckNumber(double value, JsonObject s, string path, List<string> errors)
+    private static void CheckNumber(JsonValue number, JsonObject s, string path, List<string> errors)
     {
+        var value = double.Parse(number.ToJsonString(), CultureInfo.InvariantCulture);
         var min = Number(s, "minimum");
         var max = Number(s, "maximum");
 
@@ -285,8 +308,12 @@ public sealed class JsonSchemaValidator
             errors.Add($"{path}: {value} must be less than {exMax}");
         if (Number(s, "multipleOf") is { } multiple and > 0)
         {
+            // Decimal is exact where double is not (1234567.89 / 0.01); double covers what decimal cannot hold.
             var q = value / multiple;
-            if (Math.Abs(q - Math.Round(q)) > 1e-9)
+            var isMultiple = Decimal(number) is { } d && Decimal(s["multipleOf"]!) is { } m and not 0
+                ? d % m == 0
+                : Math.Abs(q - Math.Round(q)) <= 1e-9;
+            if (!isMultiple)
                 errors.Add($"{path}: {value} is not a multiple of {multiple}");
         }
     }
@@ -368,6 +395,9 @@ public sealed class JsonSchemaValidator
         var text = node?.ToJsonString() ?? "null";
         return text.Length > 80 ? text[..77] + "..." : text;
     }
+
+    private static decimal? Decimal(JsonNode node) =>
+        decimal.TryParse(node.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : null;
 
     private static int? Int(JsonObject s, string name) => Number(s, name) is { } d ? (int)d : null;
 

@@ -39,7 +39,7 @@ public static class Insomnia
                     Headers = Pairs(r["headers"]),
                     Kind = type switch { "grpc_request" => RequestKind.Grpc, "websocket_request" => RequestKind.WebSocket, _ => RequestKind.Http }
                 };
-                request.Method = Enum.TryParse<HttpVerb>(r["method"]?.ToString(), true, out var m) ? m : HttpVerb.Get;
+                request.Method = ImportResult.Method(r["method"]?.ToString(), request.Name, result.Warnings);
                 request.QueryParams = Pairs(r["parameters"]);
                 if (request.QueryParams.Count > 0)
                     request.Url = QueryString.WithParams(request.Url, request.QueryParams);
@@ -189,6 +189,7 @@ public static class Har
     public static ImportResult Import(JsonNode root, bool skipStaticAssets = true)
     {
         var collection = new RequestCollection { Name = "HAR import " + DateTime.Now.ToString("yyyy-MM-dd HH:mm") };
+        var result = ImportResult.Single("HAR", collection);
         var order = 0;
         foreach (var entry in root["log"]!["entries"]!.AsArray())
         {
@@ -206,7 +207,7 @@ public static class Har
                 Name = $"{r["method"]} {new Uri(url, UriKind.RelativeOrAbsolute).GetComponentsSafe()}",
                 CollectionId = collection.Id,
                 SortOrder = order++,
-                Method = Enum.TryParse<HttpVerb>(r["method"]?.ToString(), true, out var m) ? m : HttpVerb.Get,
+                Method = ImportResult.Method(r["method"]?.ToString(), url, result.Warnings),
                 Url = url,
                 QueryParams = QueryString.Parse(url).ToList(),
                 Headers = (r["headers"] as JsonArray ?? [])
@@ -252,7 +253,7 @@ public static class Har
             }
             collection.Requests.Add(request);
         }
-        return ImportResult.Single("HAR", collection);
+        return result;
     }
 
     private static string GetComponentsSafe(this Uri uri) =>
@@ -274,6 +275,7 @@ public static class HttpFile
     public static ImportResult Import(string text, string name = "HTTP file")
     {
         var collection = new RequestCollection { Name = name };
+        var result = ImportResult.Single(".http", collection);
         var lines = text.Replace("\r\n", "\n").Split('\n');
         var blocks = new List<List<string>> { new() };
         foreach (var line in lines)
@@ -352,7 +354,7 @@ public static class HttpFile
 
             var request = new ApiRequest
             {
-                Method = Enum.TryParse<HttpVerb>(method, true, out var verb) ? verb : HttpVerb.Get,
+                Method = ImportResult.Method(method, requestName ?? url, result.Warnings),
                 Url = url,
                 QueryParams = QueryString.Parse(url).ToList(),
                 CollectionId = collection.Id,
@@ -395,7 +397,7 @@ public static class HttpFile
             request.Name = requestName ?? $"{request.Method.ToString().ToUpperInvariant()} {url}";
             collection.Requests.Add(request);
         }
-        return ImportResult.Single(".http", collection);
+        return result;
     }
 
     /// <summary>GraphQL variables as JSON when they parse; otherwise the raw text (a {{template}} or a typo must not abort the export).</summary>

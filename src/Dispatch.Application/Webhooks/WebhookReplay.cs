@@ -33,7 +33,7 @@ public static class WebhookReplay
             Method = Verb(hook.Method),
             Url = url,
             Headers = hook.Headers.Where(h => !HopByHop.Contains(h.Key)).Select(h => new KeyValueItem(h.Key, h.Value)).ToList(),
-            Description = $"Replay of a callback received at {hook.ReceivedAt:yyyy-MM-dd HH:mm:ss} from {hook.RemoteAddress}."
+            Description = $"Replay of a callback received at {hook.ReceivedAt:yyyy-MM-dd HH:mm:ss} from {hook.RemoteAddress}.{MethodNote(hook)}"
         };
         if (hook.HasBody)
         {
@@ -72,7 +72,7 @@ public static class WebhookReplay
         request.Url = "{{webhookTarget}}" + hook.Path;
         request.CollectionId = collection.Id;
         request.Folder = "Webhooks";
-        request.Description = $"Callback recorded by the webhook receiver. Set `webhookTarget` to the handler to replay against.";
+        request.Description = $"Callback recorded by the webhook receiver. Set `webhookTarget` to the handler to replay against.{MethodNote(hook)}";
         return request;
     }
 
@@ -85,6 +85,9 @@ public static class WebhookReplay
             return scheme < 0 && withoutQuery.StartsWith('/') ? withoutQuery : null;
         return withoutQuery[start..] is { Length: > 0 } path ? path : "/";
     }
+
+    private static string MethodNote(ReceivedWebhook hook) => Enum.TryParse<HttpVerb>(hook.Method, true, out _) ? ""
+        : $" It was sent with {hook.Method}, which Dispatch does not support, so the replay uses POST.";
 
     private static HttpVerb Verb(string method) => Enum.TryParse<HttpVerb>(method, true, out var verb) ? verb : HttpVerb.Post;
 

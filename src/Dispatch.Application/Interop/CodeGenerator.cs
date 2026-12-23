@@ -53,7 +53,7 @@ public static class CodeGenerator
     }
 
     private sealed record HttpShape(string Method, string Url, List<KeyValuePair<string, string>> Headers, string? Body,
-        List<KeyValueItem>? Form, bool Multipart, string? BinaryFile, bool Insecure);
+        List<KeyValueItem>? Form, bool Multipart, string? BinaryFile, bool Insecure, AuthSettings Auth);
 
     /// <summary>GraphQL and SOAP are sent as HTTP; flatten every HTTP-like request to method, URL, headers and body.</summary>
     private static HttpShape ToHttp(ApiRequest request)
@@ -122,7 +122,7 @@ public static class CodeGenerator
                 }
                 break;
         }
-        return new HttpShape(method, url, headers, body, form, multipart, binary, !request.Settings.VerifySsl);
+        return new HttpShape(method, url, headers, body, form, multipart, binary, !request.Settings.VerifySsl, request.Auth);
     }
 
     private static string FormEncoded(IEnumerable<KeyValueItem> form) =>
@@ -137,7 +137,10 @@ public static class CodeGenerator
         var sb = new StringBuilder("curl");
         // curl implies GET without a body and POST with one; only spell out other methods.
         var hasBody = r.Body is not null || r.Form is not null || r.BinaryFile is not null;
-        if ((hasBody && r.Method != "POST") || (!hasBody && r.Method != "GET"))
+        // -X HEAD would make curl wait for a body that never comes.
+        if (!hasBody && r.Method == "HEAD")
+            sb.Append(" --head");
+        else if ((hasBody && r.Method != "POST") || (!hasBody && r.Method != "GET"))
             sb.Append(" -X ").Append(r.Method);
         sb.Append(' ').Append(Sh(r.Url));
         foreach (var (k, v) in r.Headers)
@@ -152,6 +155,8 @@ public static class CodeGenerator
                 sb.Append(" \\\n  -F ").Append(Sh(f.IsFile ? $"{f.Key}=@{f.Value}" : $"{f.Key}={f.Value}"));
         if (r.BinaryFile is not null)
             sb.Append(" \\\n  --data-binary ").Append(Sh("@" + r.BinaryFile));
+        if (r.Auth.Mode is AuthMode.Digest or AuthMode.Ntlm)
+            sb.Append(" \\\n  ").Append(r.Auth.Mode == AuthMode.Digest ? "--digest" : "--ntlm").Append(" -u ").Append(Sh($"{r.Auth.Username}:{r.Auth.Password}"));
         if (r.Insecure)
             sb.Append(" \\\n  --insecure");
         return sb.ToString();
@@ -198,10 +203,10 @@ public static class CodeGenerator
         }
         else if (r.Form is not null && !r.Multipart)
         {
-            sb.AppendLine("request.Content = new FormUrlEncodedContent(new Dictionary<string, string>");
+            sb.AppendLine("request.Content = new FormUrlEncodedContent(new KeyValuePair<string, string>[]");
             sb.AppendLine("{");
             foreach (var f in r.Form)
-                sb.AppendLine($"    [{Cs(f.Key)}] = {Cs(f.Value)},");
+                sb.AppendLine($"    new({Cs(f.Key)}, {Cs(f.Value)}),");
             sb.AppendLine("});");
         }
         else if (r.Form is not null)
@@ -244,18 +249,18 @@ public static class CodeGenerator
         }
         else if (r.Form is not null && !r.Multipart)
         {
-            sb.AppendLine("data = {");
+            sb.AppendLine("data = [");
             foreach (var f in r.Form)
-                sb.AppendLine($"    {Py(f.Key)}: {Py(f.Value)},");
-            sb.AppendLine("}");
+                sb.AppendLine($"    ({Py(f.Key)}, {Py(f.Value)}),");
+            sb.AppendLine("]");
             args.Add("data=data");
         }
         else if (r.Form is not null)
         {
-            sb.AppendLine("files = {");
+            sb.AppendLine("files = [");
             foreach (var f in r.Form)
-                sb.AppendLine(f.IsFile ? $"    {Py(f.Key)}: open({Py(f.Value)}, \"rb\")," : $"    {Py(f.Key)}: (None, {Py(f.Value)}),");
-            sb.AppendLine("}");
+                sb.AppendLine(f.IsFile ? $"    ({Py(f.Key)}, open({Py(f.Value)}, \"rb\"))," : $"    ({Py(f.Key)}, (None, {Py(f.Value)})),");
+            sb.AppendLine("]");
             args.Add("files=files");
         }
         else if (r.BinaryFile is not null)
@@ -280,7 +285,7 @@ public static class CodeGenerator
         if (r.Body is not null)
             bodyExpression = Py(r.Body);
         else if (r.Form is not null && !r.Multipart)
-            bodyExpression = $"new URLSearchParams({{ {string.Join(", ", r.Form.Select(f => $"{Py(f.Key)}: {Py(f.Value)}"))} }})";
+            bodyExpression = $"new URLSearchParams([{string.Join(", ", r.Form.Select(f => $"[{Py(f.Key)}, {Py(f.Value)}]"))}])";
         else if (r.Form is not null)
         {
             sb.AppendLine("const form = new FormData();");
@@ -289,6 +294,11 @@ public static class CodeGenerator
                     ? $"form.append({Py(f.Key)}, fileInput.files[0]); // {f.Value}"
                     : $"form.append({Py(f.Key)}, {Py(f.Value)});");
             bodyExpression = "form";
+        }
+        else if (r.BinaryFile is not null)
+        {
+            sb.AppendLine($"// choose {r.BinaryFile} in an <input type=\"file\">");
+            bodyExpression = "fileInput.files[0]";
         }
 
         sb.AppendLine($"const response = await fetch({Py(r.Url)}, {{");
@@ -334,6 +344,8 @@ public static class CodeGenerator
         sb.AppendLine("\t\"fmt\"");
         sb.AppendLine("\t\"io\"");
         sb.AppendLine("\t\"net/http\"");
+        if (r.BinaryFile is not null)
+            sb.AppendLine("\t\"os\"");
         if (r.Body is not null || r.Form is not null)
             sb.AppendLine("\t\"strings\"");
         sb.AppendLine(")");
@@ -346,6 +358,13 @@ public static class CodeGenerator
             body = $"strings.NewReader({Go(FormEncoded(r.Form))})";
         else if (r.Form is not null)
             body = "strings.NewReader(\"\") // build a multipart body with mime/multipart";
+        else if (r.BinaryFile is not null)
+        {
+            sb.AppendLine($"\tfile, err := os.Open({Py(r.BinaryFile)})");
+            sb.AppendLine("\tif err != nil {\n\t\tpanic(err)\n\t}");
+            sb.AppendLine("\tdefer file.Close()");
+            body = "file";
+        }
         sb.AppendLine($"\treq, err := http.NewRequest({Py(r.Method)}, {Py(r.Url)}, {body})");
         sb.AppendLine("\tif err != nil {\n\t\tpanic(err)\n\t}");
         foreach (var (k, v) in r.Headers)
